@@ -45,7 +45,7 @@ export default function NewChoreModal({ onClose, onCreated }) {
             await createChore({
                 title: title.trim(),
                 description: description.trim() || null,
-                due_date: dueDate || null,
+                due_date: dueDate ? new Date(dueDate).toISOString() : null,
                 reward_points: null,
                 // backend ustawi status: "unassigned"
                 // i NIE tworzymy jeszcze żadnego assignmentu
