@@ -90,3 +90,212 @@
     background: #e9f9f2;
 }
 
+/* avatar + menu w headerze (wariant 2) */
+.app-profile-wrapper {
+    position: relative;
+    margin-right: 16px;
+}
+
+.app-profile-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    padding: 4px 8px;
+    border-radius: 999px;
+    transition: background 0.15s ease;
+}
+
+.app-profile-button:hover {
+    background: #f3f6f9;
+}
+
+.app-profile-avatar {
+    width: 32px;
+    height: 32px;
+    border-radius: 999px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 600;
+    color: #234;
+}
+
+.app-profile-texts {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    line-height: 1;
+    color: #113a2e;
+}
+
+.app-profile-name {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.1;
+    color: #2a5b4c;
+}
+
+.app-profile-role {
+    font-size: 11px;
+    opacity: 0.7;
+    line-height: 1.1;
+}
+
+/* rozwijane menu */
+.app-profile-menu {
+    position: absolute;
+    right: 0;
+    top: 100%;
+    margin-top: 8px;
+    background: #ffffff;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+    border-radius: 12px;
+    padding: 8px;
+    min-width: 200px;
+    z-index: 20;
+}
+
+.app-profile-menu-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    font-size: 13px;
+}
+
+.app-profile-menu-item:hover {
+    background: #f3f6f9;
+}
+
+.app-profile-menu-item.is-active {
+    background: #e4f8ef;
+}
+
+.app-profile-menu-avatar {
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 600;
+    color: #234;
+}
+
+.app-profile-menu-name {
+    flex: 1;
+    text-align: left;
+}
+
+.app-profile-menu-separator {
+    height: 1px;
+    background: #ecf0f5;
+    margin: 4px 0;
+}
+
+.logout-item {
+    color: #c53030;
+}
+
+/* pełnoekranowy wybór profilu (wariant 1) */
+.profile-chooser-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.35);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+}
+
+.profile-chooser-card {
+    background: #ffffff;
+    border-radius: 24px;
+    padding: 32px 40px;
+    max-width: 640px;
+    width: 100%;
+    box-shadow: 0 18px 40px rgba(15, 23, 42, 0.18);
+    text-align: center;
+}
+
+.profile-chooser-title {
+    font-size: 24px;
+    margin-bottom: 8px;
+}
+
+.profile-chooser-sub {
+    font-size: 14px;
+    opacity: 0.75;
+    margin-bottom: 24px;
+}
+
+.profile-chooser-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    justify-content: center;
+    margin-bottom: 24px;
+}
+
+.profile-chooser-item {
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    padding: 12px;
+    border-radius: 16px;
+    width: 140px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.profile-chooser-item:hover {
+    background: #f3f6f9;
+    transform: translateY(-2px);
+}
+
+.profile-chooser-avatar {
+    width: 64px;
+    height: 64px;
+    border-radius: 999px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 26px;
+    font-weight: 600;
+    color: #234;
+}
+
+.profile-chooser-name {
+    font-weight: 600;
+    font-size: 14px;
+    color: #143f32;
+}
+
+
+.profile-chooser-role {
+    font-size: 12px;
+    opacity: 0.7;
+    color: #4a6759;
+}
+
+
+.profile-chooser-logout {
+    border: none;
+    background: transparent;
+    color: #c53030;
+    font-size: 13px;
+    cursor: pointer;
+}

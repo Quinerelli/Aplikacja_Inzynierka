@@ -32,3 +32,7 @@ export function takeChoreRequest(taskId) {
 export function getChoreHistoryList() {
     return api.get("/chores/history");
 }
+
+export function getProfiles() {
+    return api.get("/profiles");
+}

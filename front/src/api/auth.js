@@ -22,3 +22,5 @@ export const createFamily = (name, members) =>
     api.post("/families", { name, members });
 
 export const getMyFamilies = () => api.get("/families/me");
+
+export const getProfiles = () => api.get("/profiles");

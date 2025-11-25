@@ -65,7 +65,7 @@ export default function ChoresHistoryView() {
             ) : tasks.length === 0 ? (
                 <p className="ch-empty">No historical tasks yet.</p>
             ) : (
-                <div className="ch-table">
+                <div className="ch-table ch-history-scroll">   {/* <---- SCROLL CONTAINER */}
                     <div className="ch-table-header">
                         <span>Task</span>
                         <span>Final Assignee</span>
@@ -81,15 +81,12 @@ export default function ChoresHistoryView() {
                                 onClick={() => expand(t.id)}
                             >
                                 <span>{t.title}</span>
-                                <span>
-                                    {t.assignees?.[0]?.member?.name || "—"}
-                                </span>
+                                <span>{t.assignees?.[0]?.member?.name || "—"}</span>
                                 <span>{format(t.due_date)}</span>
                                 <span
                                     className={
                                         "ch-status " +
-                                        (t.status === "done" ||
-                                        t.status === "verified"
+                                        (t.status === "done" || t.status === "verified"
                                             ? "completed"
                                             : "pending")
                                     }
@@ -142,12 +139,8 @@ export default function ChoresHistoryView() {
                                             <ul className="ch-history-list">
                                                 {history.map((h) => (
                                                     <li key={h.id} className="ch-history-item">
-                                                        <span className="ch-history-action">
-                                                            {h.action}
-                                                        </span>
-                                                        <span className="ch-history-date">
-                                                            {format(h.created_at)}
-                                                        </span>
+                                                        <span className="ch-history-action">{h.action}</span>
+                                                        <span className="ch-history-date">{format(h.created_at)}</span>
                                                     </li>
                                                 ))}
                                             </ul>

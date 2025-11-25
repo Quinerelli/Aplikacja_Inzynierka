@@ -1,41 +1,115 @@
+// src/layouts/AppLayout.jsx
 import React, { useEffect, useState } from "react";
 import { Outlet, useNavigate, NavLink } from "react-router-dom";
 import { me, logout } from "../api/auth.js";
+import { api } from "../api/auth.js";
 import "../styles/Layout.css";
 
 export default function AppLayout() {
     const nav = useNavigate();
-    const [userEmail, setUserEmail] = useState("");
 
+    const [userEmail, setUserEmail] = useState("");
+    const [profiles, setProfiles] = useState([]);
+    const [activeProfile, setActiveProfile] = useState(null);
+
+    const [loading, setLoading] = useState(true);
+    const [showProfileChooser, setShowProfileChooser] = useState(false);
+    const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+
+    // ---- LOAD AFTER LOGIN ----
     useEffect(() => {
-        async function load() {
+        async function init() {
             try {
-                const res = await me();
-                if (!res.data.user) {
+                setLoading(true);
+
+                // 1️⃣ verify session
+                const resMe = await me();
+                if (!resMe.data.user) {
                     nav("/login");
                     return;
                 }
-                setUserEmail(res.data.user.email || "");
-            } catch {
+
+                setUserEmail(resMe.data.user.email || "");
+
+                // 2️⃣ load profiles (retry fix)
+                let prof = [];
+                for (let attempt = 0; attempt < 3; attempt++) {
+                    const r = await api.get("/profiles");
+                    prof = r.data.profiles || [];
+                    if (prof.length > 0) break;
+                    await new Promise(res => setTimeout(res, 150));
+                }
+
+                setProfiles(prof);
+
+                // 3️⃣ choose active profile
+                const saved = localStorage.getItem("fh_active_profile_id");
+                const found = prof.find(p => String(p.id) === saved);
+
+                if (found) {
+                    setActiveProfile(found);
+                    setShowProfileChooser(false);
+                } else {
+                    setShowProfileChooser(true);
+                }
+
+            } catch (err) {
+                console.error("AppLayout init failed:", err);
                 nav("/login");
+            } finally {
+                setLoading(false);
             }
         }
-        load();
+
+        init();
     }, [nav]);
 
+    // ---- LOGOUT ----
     async function handleLogout() {
         try {
             await logout();
         } finally {
+            localStorage.removeItem("fh_active_profile_id");
             nav("/login");
         }
     }
 
+    // ---- PROFILE SELECT ----
+    async function handleSelectProfile(profile) {
+        try {
+            // powiadamiamy backend
+            await api.post("/auth/select-profile", { profileId: profile.id });
+
+            // zapis lokalny
+            setActiveProfile(profile);
+            localStorage.setItem("fh_active_profile_id", profile.id);
+
+            setShowProfileChooser(false);
+            setProfileMenuOpen(false);
+        } catch (err) {
+            console.error("select profile error", err);
+        }
+    }
+
+
+    // ---- Avatar helpers ----
+    function avatarLetter(p) {
+        if (p?.name) return p.name[0].toUpperCase();
+        if (userEmail) return userEmail[0].toUpperCase();
+        return "U";
+    }
+
+    function avatarColor(p) {
+        return p?.avatar_color || "#FFB36A";
+    }
+
+    // =========================
+    //         RENDER
+    // =========================
     return (
         <div className="app-layout">
             <header className="app-header">
-
-                {/* LEWA STRONA */}
+                {/* LEFT */}
                 <div className="app-header-left">
                     <div className="app-logo-icon" />
                     <span className="app-logo-text">FamilyHub</span>
@@ -48,13 +122,69 @@ export default function AppLayout() {
                     </nav>
                 </div>
 
-                {/* PRAWA STRONA */}
+                {/* RIGHT */}
                 <div className="app-header-right">
-                    {userEmail && <span className="app-user-email">{userEmail}</span>}
+                    <span className="app-user-email">{userEmail}</span>
 
-                    <div className="app-user-avatar">
-                        {userEmail ? userEmail[0]?.toUpperCase() : "U"}
-                    </div>
+                    {/* ACTIVE PROFILE SECTION */}
+                    {activeProfile ? (
+                        <div className="app-profile-wrapper">
+                            <button
+                                type="button"
+                                className="app-profile-button"
+                                onClick={() => setProfileMenuOpen(o => !o)}
+                            >
+                                <div
+                                    className="app-profile-avatar"
+                                    style={{ backgroundColor: avatarColor(activeProfile) }}
+                                >
+                                    {avatarLetter(activeProfile)}
+                                </div>
+                                <div className="app-profile-texts">
+                                    <div className="app-profile-name">{activeProfile.name}</div>
+                                    <div className="app-profile-role">
+                                        {activeProfile.role === "parent" ? "Parent" : "Child"}
+                                    </div>
+                                </div>
+                            </button>
+
+                            {profileMenuOpen && (
+                                <div className="app-profile-menu">
+                                    {profiles.map(p => (
+                                        <button
+                                            key={p.id}
+                                            type="button"
+                                            className={
+                                                "app-profile-menu-item" +
+                                                (activeProfile?.id === p.id ? " is-active" : "")
+                                            }
+                                            onClick={() => handleSelectProfile(p)}
+                                        >
+                                            <div
+                                                className="app-profile-menu-avatar"
+                                                style={{ backgroundColor: avatarColor(p) }}
+                                            >
+                                                {avatarLetter(p)}
+                                            </div>
+                                            <div className="app-profile-menu-name">{p.name}</div>
+                                        </button>
+                                    ))}
+
+                                    <div className="app-profile-menu-separator" />
+
+                                    <button
+                                        type="button"
+                                        className="app-profile-menu-item logout-item"
+                                        onClick={handleLogout}
+                                    >
+                                        Logout
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    ) : (
+                        <div className="app-user-avatar">{avatarLetter()}</div>
+                    )}
 
                     <button className="app-logout-btn" onClick={handleLogout}>
                         Logout
@@ -63,8 +193,51 @@ export default function AppLayout() {
             </header>
 
             <main className="app-main">
-                <Outlet />
+                <Outlet context={{
+                    activeProfile,
+                    profiles,
+                    userEmail
+                }} />
             </main>
+
+            {/* FULLSCREEN PROFILE SELECTOR */}
+            {!loading && showProfileChooser && profiles.length > 0 && (
+                <div className="profile-chooser-backdrop">
+                    <div className="profile-chooser-card">
+                        <h1 className="profile-chooser-title">Who is using FamilyHub?</h1>
+                        <p className="profile-chooser-sub">Choose your profile</p>
+
+                        <div className="profile-chooser-grid">
+                            {profiles.map((p) => (
+                                <button
+                                    key={p.id}
+                                    className="profile-chooser-item"
+                                    onClick={() => handleSelectProfile(p)}
+                                >
+                                    <div
+                                        className="profile-chooser-avatar"
+                                        style={{ backgroundColor: avatarColor(p) }}
+                                    >
+                                        {avatarLetter(p)}
+                                    </div>
+                                    <div className="profile-chooser-name">{p.name}</div>
+                                    <div className="profile-chooser-role">
+                                        {p.role === "parent" ? "Parent" : "Child"}
+                                    </div>
+                                </button>
+                            ))}
+                        </div>
+
+                        <button
+                            type="button"
+                            className="profile-chooser-logout"
+                            onClick={handleLogout}
+                        >
+                            Logout
+                        </button>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

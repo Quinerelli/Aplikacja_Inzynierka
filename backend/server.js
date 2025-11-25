@@ -106,22 +106,43 @@ async function ensureUserRow(user) {
     return user; // IMPORTANT ← fixes auto-logout
 }
 
-
-
 async function getUserAndFamily(req) {
     const user = await getUserFromCookies(req);
-    if (!user) return { user: null, familyId: null };
+    if (!user) return { user: null, familyId: null, member: null, members: [] };
 
+    // 1. znajdz profil powiązany z user_id
     const { data: member } = await supabaseAdmin
         .from("family_members")
         .select("*")
         .eq("user_id", user.id)
         .maybeSingle();
 
-    if (!member) return { user, familyId: null };
-    return { user, familyId: member.family_id, member };
-}
+    let familyId = member?.family_id || null;
 
+    // 2. jeśli nie znaleziono profilu → znajdz rodzinę dla której user jest ownerem
+    if (!familyId) {
+        const { data: fam } = await supabaseAdmin
+            .from("families")
+            .select("id")
+            .eq("created_by", user.id)
+            .maybeSingle();
+
+        familyId = fam?.id || null;
+    }
+
+    if (!familyId) {
+        return { user, familyId: null, member: member || null, members: [] };
+    }
+
+    // 3. pobierz WSZYSTKICH członków rodziny
+    const { data: members } = await supabaseAdmin
+        .from("family_members")
+        .select("*")
+        .eq("family_id", familyId)
+        .order("id", { ascending: true });
+
+    return { user, familyId, member: member || null, members: members || [] };
+}
 
 async function getActiveProfile(req) {
     const profileId = req.cookies["active_profile"];
@@ -136,8 +157,24 @@ async function getActiveProfile(req) {
     return profile || null;
 }
 
+// 👉 pomocnik: który profil ma być używany jako "aktor"
+async function getActorProfile(req, user, familyId) {
+    // 1) najpierw cookie active_profile
+    let profile = await getActiveProfile(req);
+    if (profile && profile.family_id === familyId) {
+        return profile;
+    }
 
+    // 2) fallback – profil przypisany do user_id w tej rodzinie
+    const { data: fallback } = await supabaseAdmin
+        .from("family_members")
+        .select("*")
+        .eq("user_id", user.id)
+        .eq("family_id", familyId)
+        .maybeSingle();
 
+    return fallback || null;
+}
 
 // ----------------------------------
 // AUTH: SIGNUP
@@ -159,7 +196,7 @@ app.post("/auth/signup", async (req, res) => {
 });
 
 // ----------------------------------
-// AUTH: LOGIN
+// AUTH: LOGIN (STABILNA WERSJA)
 // ----------------------------------
 app.post("/auth/login", async (req, res) => {
     const { email, password } = req.body;
@@ -173,17 +210,29 @@ app.post("/auth/login", async (req, res) => {
 
     const { access_token, refresh_token, user } = data.session;
 
+    // ensure row in "users"
     const safeUser = await ensureUserRow(user);
     if (!safeUser) {
         return res.status(500).json({ error: "User row creation failed" });
     }
 
+    // set session cookies
     res.cookie(COOKIE_NAME_ACCESS, access_token, accessCookie);
     res.cookie(COOKIE_NAME_REFRESH, refresh_token, refreshCookie);
+
+    // wyczyszczenie starego profilu
+    res.clearCookie("active_profile", { path: "/" });
+
+    // znajdź profile dla tego usera (informacyjnie)
+    const { data: profiles } = await supabaseAdmin
+        .from("family_members")
+        .select("id, name, role, avatar_color, family_id")
+        .eq("user_id", user.id);
 
     res.json({
         message: "Logged in",
         user: { id: user.id, email: user.email },
+        profiles: profiles || [],
     });
 });
 
@@ -194,9 +243,49 @@ app.get("/auth/me", async (req, res) => {
     const user = await getUserFromCookies(req);
     if (!user) return res.status(401).json({ error: "No session" });
 
+    // upewnij się że user istnieje w tabeli users
     await ensureUserRow(user);
 
-    res.json({ user: { id: user.id, email: user.email } });
+    // pobierz profil użytkownika (family_members)
+    const { data: member } = await supabaseAdmin
+        .from("family_members")
+        .select("*")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+    let familyId = null;
+
+    if (member) {
+        familyId = member.family_id;
+    } else {
+        // może user jest właścicielem rodziny
+        const { data: families } = await supabaseAdmin
+            .from("families")
+            .select("id")
+            .eq("created_by", user.id);
+
+        if (families?.length > 0) {
+            familyId = families[0].id;
+        }
+    }
+
+    // pobierz wszystkie profile rodziny
+    let profiles = [];
+    if (familyId) {
+        const { data: p } = await supabaseAdmin
+            .from("family_members")
+            .select("id, name, avatar_color, role, user_id")
+            .eq("family_id", familyId)
+            .order("id", { ascending: true });
+
+        profiles = p || [];
+    }
+
+    return res.json({
+        user: { id: user.id, email: user.email },
+        familyId,
+        profiles
+    });
 });
 
 // ----------------------------------
@@ -205,6 +294,7 @@ app.get("/auth/me", async (req, res) => {
 app.post("/auth/logout", async (req, res) => {
     res.clearCookie(COOKIE_NAME_ACCESS, accessCookie);
     res.clearCookie(COOKIE_NAME_REFRESH, refreshCookie);
+    res.clearCookie("active_profile", { path: "/" });
     res.json({ message: "Logged out" });
 });
 
@@ -243,25 +333,63 @@ app.get("/families/me", async (req, res) => {
     const user = await getUserFromCookies(req);
     if (!user) return res.status(401).json({ error: "No session" });
 
-    const { data } = await supabaseAdmin
+    // 1️⃣ znajdź profil powiązany z user_id
+    const { data: member } = await supabaseAdmin
         .from("family_members")
-        .select("family_id, role, families(name)")
-        .eq("user_id", user.id);
+        .select("family_id")
+        .eq("user_id", user.id)
+        .maybeSingle();
 
-    res.json({ families: data || [] });
+    // jeśli nie ma profilu → user może być twórcą rodziny
+    if (!member) {
+        const { data: fam } = await supabaseAdmin
+            .from("families")
+            .select("id, name")
+            .eq("created_by", user.id)
+            .maybeSingle();
+
+        if (!fam) return res.json({ families: [] });
+
+        return res.json({
+            families: [{ family_id: fam.id, families: { name: fam.name } }]
+        });
+    }
+
+    // 2️⃣ normalny przypadek — user ma wiersz w family_members
+    const { data: famData } = await supabaseAdmin
+        .from("families")
+        .select("id, name")
+        .eq("id", member.family_id)
+        .maybeSingle();
+
+    return res.json({
+        families: [{ family_id: famData.id, families: { name: famData.name } }]
+    });
 });
 
 app.get("/families/me/members", async (req, res) => {
-    const { user, familyId } = await getUserAndFamily(req);
+    const user = await getUserFromCookies(req);
     if (!user) return res.status(401).json({ error: "No session" });
-    if (!familyId) return res.json({ members: [] });
 
-    const { data } = await supabaseAdmin
+    // najpierw znajdujemy rodzinę użytkownika
+    const { data: member } = await supabaseAdmin
+        .from("family_members")
+        .select("*")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+    if (!member) {
+        return res.json({ members: [] });
+    }
+
+    // teraz pobieramy wszystkich członków tej rodziny
+    const { data: members } = await supabaseAdmin
         .from("family_members")
         .select("id, name, role, avatar_color, user_id")
-        .eq("family_id", familyId);
+        .eq("family_id", member.family_id)
+        .order("id", { ascending: true });
 
-    res.json({ members: data || [] });
+    return res.json({ members: members || [] });
 });
 
 // ========================================================================
@@ -286,12 +414,16 @@ async function autoFailOverdueTasks(familyId) {
     const events = ids.map((x) => ({
         task_id: x,
         user_id: null,
+        profile_id: null,
         action: "failed",
     }));
 
     await supabaseAdmin.from("task_history").insert(events);
 }
 
+// ========================================================================
+// CHORES — ACTIVE TASKS
+// ========================================================================
 // ========================================================================
 // CHORES — ACTIVE TASKS
 // ========================================================================
@@ -302,6 +434,7 @@ app.get("/chores", async (req, res) => {
 
     await autoFailOverdueTasks(familyId);
 
+    // pobieramy zadania z info o created_by_profile
     const { data: tasks } = await supabaseAdmin
         .from("tasks")
         .select("*")
@@ -309,37 +442,48 @@ app.get("/chores", async (req, res) => {
         .in("status", ["unassigned", "assigned", "in_progress"])
         .order("due_date", { ascending: true });
 
-    if (!tasks.length) return res.json({ chores: [] });
+    if (!tasks || tasks.length === 0) {
+        return res.json({ chores: [] });
+    }
 
     const ids = tasks.map((t) => t.id);
 
+    // pobieramy assigny (teraz oparte na profile_id)
     const { data: assigns } = await supabaseAdmin
         .from("task_assignments")
         .select("*")
         .in("task_id", ids);
 
+    // pobieramy profile rodziny (family_members)
     const { data: members } = await supabaseAdmin
         .from("family_members")
         .select("*")
         .eq("family_id", familyId);
 
+    // mapowanie profil_id → profil
     const memberMap = new Map();
-    members.forEach((m) => m.user_id && memberMap.set(m.user_id, m));
+    (members || []).forEach((m) => {
+        memberMap.set(m.id, m);
+    });
 
+    // budujemy finalny response
     const output = tasks.map((t) => {
-        const ass = assigns.filter((a) => a.task_id === t.id);
+        const taskAssigns = (assigns || []).filter(a => a.task_id === t.id);
 
         return {
             ...t,
-            assignees: ass.map((row) => ({
+            assignees: taskAssigns.map((row) => ({
                 ...row,
-                member: memberMap.get(row.user_id) || null,
+                member: row.profile_id
+                    ? memberMap.get(row.profile_id) || null
+                    : null,
             })),
         };
     });
 
     res.json({ chores: output });
 });
+
 
 // CREATE TASK
 app.post("/chores", async (req, res) => {
@@ -352,11 +496,15 @@ app.post("/chores", async (req, res) => {
 
     let status = assignee_member_id ? "assigned" : "unassigned";
 
+    // 👉 profil, który tworzy zadanie
+    const actorProfile = await getActorProfile(req, user, familyId);
+
     const { data: task, error } = await supabaseAdmin
         .from("tasks")
         .insert({
             family_id: familyId,
             created_by: user.id,
+            created_by_profile: actorProfile ? actorProfile.id : null, // NEW
             title,
             description,
             due_date,
@@ -370,6 +518,7 @@ app.post("/chores", async (req, res) => {
         return res.status(500).json({ error: error.message });
     }
 
+    // jeżeli przy tworzeniu od razu przypisane
     if (assignee_member_id) {
         const { data: mem } = await supabaseAdmin
             .from("family_members")
@@ -377,10 +526,11 @@ app.post("/chores", async (req, res) => {
             .eq("id", assignee_member_id)
             .maybeSingle();
 
-        if (mem?.user_id) {
+        if (mem) {
             await supabaseAdmin.from("task_assignments").insert({
                 task_id: task.id,
-                user_id: mem.user_id,
+                user_id: mem.user_id || null,   // może być null dla child
+                profile_id: mem.id,             // NEW: zawsze ID profilu
                 assigned_at: new Date().toISOString(),
             });
         }
@@ -389,6 +539,7 @@ app.post("/chores", async (req, res) => {
     await supabaseAdmin.from("task_history").insert({
         task_id: task.id,
         user_id: user.id,
+        profile_id: actorProfile ? actorProfile.id : null,  // NEW
         action: "created",
     });
 
@@ -397,14 +548,22 @@ app.post("/chores", async (req, res) => {
 
 // TAKE TASK
 app.post("/chores/:id/take", async (req, res) => {
-    const { user } = await getUserAndFamily(req);
+    const { user, familyId } = await getUserAndFamily(req);
     if (!user) return res.status(401).json({ error: "No session" });
+    if (!familyId) return res.status(400).json({ error: "No family" });
 
     const taskId = Number(req.params.id);
+    if (!taskId) return res.status(400).json({ error: "Bad task id" });
+
+    const actorProfile = await getActorProfile(req, user, familyId);
+    if (!actorProfile) {
+        return res.status(400).json({ error: "No active profile" });
+    }
 
     await supabaseAdmin.from("task_assignments").insert({
         task_id: taskId,
         user_id: user.id,
+        profile_id: actorProfile.id, // NEW
         assigned_at: new Date().toISOString(),
     });
 
@@ -413,6 +572,7 @@ app.post("/chores/:id/take", async (req, res) => {
     await supabaseAdmin.from("task_history").insert({
         task_id: taskId,
         user_id: user.id,
+        profile_id: actorProfile.id, // NEW
         action: "taken",
     });
 
@@ -421,10 +581,15 @@ app.post("/chores/:id/take", async (req, res) => {
 
 // COMPLETE TASK
 app.post("/chores/:id/complete", async (req, res) => {
-    const { user } = await getUserAndFamily(req);
+    const { user, familyId } = await getUserAndFamily(req);
     if (!user) return res.status(401).json({ error: "No session" });
+    if (!familyId) return res.status(400).json({ error: "No family" });
 
     const taskId = Number(req.params.id);
+    if (!taskId) return res.status(400).json({ error: "Bad task id" });
+
+    const actorProfile = await getActorProfile(req, user, familyId);
+
     const now = new Date().toISOString();
 
     await supabaseAdmin.from("tasks").update({ status: "done" }).eq("id", taskId);
@@ -437,6 +602,7 @@ app.post("/chores/:id/complete", async (req, res) => {
     await supabaseAdmin.from("task_history").insert({
         task_id: taskId,
         user_id: user.id,
+        profile_id: actorProfile ? actorProfile.id : null,
         action: "completed",
     });
 
@@ -472,7 +638,7 @@ app.get("/chores/history", async (req, res) => {
             .in("status", ["done", "verified", "failed"])
             .order("due_date", { ascending: false });
 
-        if (!tasks.length) return res.json({ history: [] });
+        if (!tasks || tasks.length === 0) return res.json({ history: [] });
 
         const ids = tasks.map((t) => t.id);
 
@@ -486,8 +652,11 @@ app.get("/chores/history", async (req, res) => {
             .select("*")
             .eq("family_id", familyId);
 
-        const nameMap = new Map();
-        members.forEach((m) => m.user_id && nameMap.set(m.user_id, m));
+        // 👉 mapujemy po profile_id
+        const memberMap = new Map();
+        (members || []).forEach((m) => {
+            memberMap.set(m.id, m);
+        });
 
         const { data: hist } = await supabaseAdmin
             .from("task_history")
@@ -496,24 +665,24 @@ app.get("/chores/history", async (req, res) => {
             .order("created_at", { ascending: true });
 
         const timelineMap = new Map();
-        hist.forEach((h) => {
+        (hist || []).forEach((h) => {
             if (!timelineMap.has(h.task_id)) timelineMap.set(h.task_id, []);
             timelineMap.get(h.task_id).push(h);
         });
 
         const final = tasks.map((t) => {
-            const lastAssign = assigns.find((a) => a.task_id === t.id);
+            const taskAssigns = (assigns || []).filter((a) => a.task_id === t.id);
+            const lastAssign = taskAssigns[taskAssigns.length - 1];
+
             return {
                 ...t,
-                finalAssignee: lastAssign?.user_id
-                    ? nameMap.get(lastAssign.user_id)
+                finalAssignee: lastAssign?.profile_id
+                    ? memberMap.get(lastAssign.profile_id) || null
                     : null,
-                assignees: assigns
-                    .filter((a) => a.task_id === t.id)
-                    .map((a) => ({
-                        ...a,
-                        member: nameMap.get(a.user_id) || null,
-                    })),
+                assignees: taskAssigns.map((a) => ({
+                    ...a,
+                    member: a.profile_id ? (memberMap.get(a.profile_id) || null) : null,
+                })),
                 timeline: timelineMap.get(t.id) || [],
             };
         });
@@ -525,11 +694,11 @@ app.get("/chores/history", async (req, res) => {
     }
 });
 
+// wybór profilu (używane przez AppLayout)
 app.post("/auth/select-profile", async (req, res) => {
     const { profileId } = req.body;
 
-    // sprawdź czy profil istnieje
-    const { data: profile, error } = await supabaseAdmin
+    const { data: profile } = await supabaseAdmin
         .from("family_members")
         .select("*")
         .eq("id", profileId)
@@ -539,7 +708,6 @@ app.post("/auth/select-profile", async (req, res) => {
         return res.status(400).json({ error: "Profile not found" });
     }
 
-    // zapisujemy cookie z profilem
     res.cookie("active_profile", profileId, {
         httpOnly: true,
         sameSite: "lax",
@@ -549,6 +717,15 @@ app.post("/auth/select-profile", async (req, res) => {
     res.json({ message: "Profile selected", profileId });
 });
 
+// lista profili do AppLayout
+app.get("/profiles", async (req, res) => {
+    const { user, familyId, members } = await getUserAndFamily(req);
+
+    if (!user) return res.status(401).json({ profiles: [] });
+    if (!familyId) return res.json({ profiles: [] });
+
+    res.json({ profiles: members });
+});
 
 // ========================================================================
 // START SERVER

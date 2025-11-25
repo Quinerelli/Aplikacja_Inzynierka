@@ -1,9 +1,12 @@
 // src/pages/Chores/Chores.jsx
 import React from "react";
-import { Outlet, NavLink } from "react-router-dom";
+import { Outlet, NavLink, useOutletContext } from "react-router-dom";
 import "../../styles/Chores.css";
 
 export default function Chores() {
+    // odbiór activeProfile z AppLayout
+    const { activeProfile } = useOutletContext();
+
     return (
         <div className="chores-layout">
             <aside className="chores-sidebar">
@@ -25,10 +28,10 @@ export default function Chores() {
                     <NavLink to="/chores/completed" className="ch-sidebar-link">
                         ✔ Completed
                     </NavLink>
+
                     <NavLink to="/chores/history" className="ch-sidebar-link">
                         📜 History
                     </NavLink>
-
                 </div>
 
                 <div className="ch-sidebar-section">
@@ -52,7 +55,8 @@ export default function Chores() {
             </aside>
 
             <main className="chores-main">
-                <Outlet />
+                {/* przekazujemy activeProfile dalej */}
+                <Outlet context={{ activeProfile }} />
             </main>
         </div>
     );

@@ -1,7 +1,8 @@
 // src/pages/Chores/ChoresListView.jsx
 import React, { useEffect, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useOutletContext } from "react-router-dom";
 import "../../styles/Chores.css";
+
 import { me } from "../../api/auth.js";
 import {
     getChores,
@@ -9,10 +10,12 @@ import {
     getChoreHistory,
     takeChoreRequest,
 } from "../../api/chores.js";
+
 import NewChoreModal from "./NewChoreModal.jsx";
 
 export default function ChoresListView() {
     const location = useLocation();
+    const { activeProfile } = useOutletContext();
 
     const [chores, setChores] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -25,25 +28,29 @@ export default function ChoresListView() {
     const [history, setHistory] = useState([]);
     const [historyLoading, setHistoryLoading] = useState(false);
 
-    // wybór trybu
+    // tryb
     let mode = "all";
     if (location.pathname.endsWith("/my")) mode = "my";
     else if (location.pathname.endsWith("/assigned")) mode = "assigned";
     else if (location.pathname.endsWith("/completed")) mode = "completed";
 
+    // load chores
     useEffect(() => {
         async function load() {
             try {
                 setLoading(true);
+
                 const [meRes, choresRes] = await Promise.all([me(), getChores()]);
                 setUserId(meRes.data.user?.id || null);
                 setChores(choresRes.data.chores || []);
+
             } catch (err) {
                 console.error("load chores error", err);
             } finally {
                 setLoading(false);
             }
         }
+
         load();
     }, []);
 
@@ -89,43 +96,55 @@ export default function ChoresListView() {
         }
     }
 
-    // filtrowanie
+    // -------------------------
+    //     FILTROWANIE
+    // -------------------------
+
     const filtered = chores.filter((chore) => {
+
+        // COMPLETED — zadania ukończone przez aktywny profil
         if (mode === "completed") {
-            return chore.status === "done" || chore.status === "verified";
+            return (
+                (chore.status === "done" || chore.status === "verified") &&
+                (chore.timeline || []).some(
+                    (ev) =>
+                        ev.action === "completed" &&
+                        ev.profile_id === activeProfile?.id
+                )
+            );
         }
+
+        // MY CHORES
         if (mode === "my") {
-            return (chore.assignees || []).some((a) => a.user_id === userId);
+            return (chore.assignees || []).some(
+                (a) => a.member?.id === activeProfile?.id
+            );
         }
+
+        // ASSIGNED BY ME
         if (mode === "assigned") {
-            return chore.created_by === userId;
+            return chore.created_by_profile === activeProfile?.id;
         }
+
         return true;
     });
 
     function formatDateTime(dateStr) {
         if (!dateStr) return "—";
         const d = new Date(dateStr);
-        return `${d.toLocaleDateString()} ${d.toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit",
-        }).replace(":", ".")}`;
+        return `${d.toLocaleDateString()} ${d
+            .toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+            .replace(":", ".")}`;
     }
 
     function statusLabel(st) {
         switch (st) {
-            case "unassigned":
-                return "UNASSIGNED";
-            case "assigned":
-                return "ASSIGNED";
-            case "in_progress":
-                return "IN PROGRESS";
-            case "done":
-                return "DONE";
-            case "verified":
-                return "VERIFIED";
-            default:
-                return st;
+            case "unassigned": return "UNASSIGNED";
+            case "assigned": return "ASSIGNED";
+            case "in_progress": return "IN PROGRESS";
+            case "done": return "DONE";
+            case "verified": return "VERIFIED";
+            default: return st;
         }
     }
 
@@ -135,26 +154,20 @@ export default function ChoresListView() {
 
     function titleByMode() {
         switch (mode) {
-            case "my":
-                return "My Chores";
-            case "assigned":
-                return "Assigned by Me";
-            case "completed":
-                return "Completed Chores";
-            default:
-                return "Household Chores";
+            case "my": return "My Chores";
+            case "assigned": return "Assigned by Me";
+            case "completed": return "Completed Chores";
+            default: return "Household Chores";
         }
     }
 
     return (
         <div className="ch-content">
-            {/* HEADER */}
+
             <div className="ch-header-row">
                 <div>
                     <h1 className="ch-heading">{titleByMode()}</h1>
-                    <p className="ch-sub">
-                        Create tasks, let family members volunteer for them and track progress.
-                    </p>
+                    <p className="ch-sub">Create tasks and manage them.</p>
                 </div>
 
                 <button
@@ -166,7 +179,6 @@ export default function ChoresListView() {
                 </button>
             </div>
 
-            {/* TABLICA */}
             <div className="ch-table">
                 <div className="ch-table-header">
                     <span>Chore</span>
@@ -182,7 +194,6 @@ export default function ChoresListView() {
                         "Unassigned";
 
                     const expanded = expandedTaskId === t.id;
-
                     const completed =
                         t.status === "done" || t.status === "verified";
 
@@ -198,12 +209,8 @@ export default function ChoresListView() {
                                 <span>{t.title}</span>
                                 <span>{assignee}</span>
                                 <span>{formatDateTime(t.due_date)}</span>
-                                <span
-                                    className={
-                                        "ch-status " +
-                                        (completed ? "completed" : "pending")
-                                    }
-                                >
+
+                                <span className={"ch-status " + (completed ? "completed" : "pending")}>
                                     {statusLabel(t.status)}
                                 </span>
 
@@ -228,79 +235,56 @@ export default function ChoresListView() {
                                 </span>
                             </div>
 
-                            {/* ROZWIJANY PANEL — WERSJA KTÓRĄ CHCIAŁEŚ */}
                             {expanded && (
                                 <div className="ch-details-row">
                                     <div className="ch-details-box">
-                                        <h3 className="ch-details-title">
-                                            Task details
-                                        </h3>
+                                        <h3 className="ch-details-title">Task details</h3>
 
                                         <div className="ch-details-line">
-                                            <div className="ch-details-label">
-                                                Description:
-                                            </div>
+                                            <div className="ch-details-label">Description:</div>
                                             <div className="ch-details-value">
                                                 {t.description || "—"}
                                             </div>
                                         </div>
 
                                         <div className="ch-details-line">
-                                            <div className="ch-details-label">
-                                                Due:
-                                            </div>
+                                            <div className="ch-details-label">Due:</div>
                                             <div className="ch-details-value">
                                                 {formatDateTime(t.due_date)}
                                             </div>
                                         </div>
 
                                         <div className="ch-details-line">
-                                            <div className="ch-details-label">
-                                                Assigned to:
-                                            </div>
+                                            <div className="ch-details-label">Assigned to:</div>
                                             <div className="ch-details-value">
                                                 {assignee}
                                             </div>
                                         </div>
 
                                         <div className="ch-details-line">
-                                            <div className="ch-details-label">
-                                                Status:
-                                            </div>
+                                            <div className="ch-details-label">Status:</div>
                                             <div className="ch-details-value">
                                                 {statusLabel(t.status)}
                                             </div>
                                         </div>
 
-                                        {/* Historia zadania w panelu */}
                                         {historyTaskId === t.id && (
                                             <div className="ch-details-history">
-                                                <h4 className="ch-history-subtitle">
-                                                    History
-                                                </h4>
+                                                <h4 className="ch-history-subtitle">History</h4>
 
                                                 {historyLoading ? (
-                                                    <p className="ch-info">
-                                                        Loading history...
-                                                    </p>
+                                                    <p className="ch-info">Loading history...</p>
                                                 ) : history.length === 0 ? (
-                                                    <p className="ch-empty">
-                                                        No history entries yet.
-                                                    </p>
+                                                    <p className="ch-empty">No history.</p>
                                                 ) : (
                                                     <ul className="ch-history-list">
                                                         {history.map((h) => (
-                                                            <li
-                                                                key={h.id}
-                                                                className="ch-history-item"
-                                                            >
+                                                            <li key={h.id} className="ch-history-item">
                                                                 <span className="ch-history-action">
                                                                     {h.action}
                                                                 </span>
                                                                 <span className="ch-history-date">
-                                                                    {new Date(
-                                                                        h.created_at
-                                                                    ).toLocaleString()}
+                                                                    {new Date(h.created_at).toLocaleString()}
                                                                 </span>
                                                             </li>
                                                         ))}
