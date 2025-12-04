@@ -32,6 +32,9 @@ export default function Chores() {
                     <NavLink to="/chores/history" className="ch-sidebar-link">
                         📜 History
                     </NavLink>
+                    <NavLink to="/chores/rating" className="ch-sidebar-link">
+                        ⭐ Rating
+                    </NavLink>
                 </div>
 
                 <div className="ch-sidebar-section">

@@ -16,6 +16,11 @@ export default function AppLayout() {
     const [showProfileChooser, setShowProfileChooser] = useState(false);
     const [profileMenuOpen, setProfileMenuOpen] = useState(false);
 
+    // 🔔 NOTIFICATIONS
+    const [notifOpen, setNotifOpen] = useState(false);
+    const [notifications, setNotifications] = useState([]);
+    const [unreadCount, setUnreadCount] = useState(0);
+
     // ---- LOAD AFTER LOGIN ----
     useEffect(() => {
         async function init() {
@@ -31,20 +36,20 @@ export default function AppLayout() {
 
                 setUserEmail(resMe.data.user.email || "");
 
-                // 2️⃣ load profiles (retry fix)
+                // 2️⃣ load profiles
                 let prof = [];
                 for (let attempt = 0; attempt < 3; attempt++) {
                     const r = await api.get("/profiles");
                     prof = r.data.profiles || [];
                     if (prof.length > 0) break;
-                    await new Promise(res => setTimeout(res, 150));
+                    await new Promise((res) => setTimeout(res, 150));
                 }
 
                 setProfiles(prof);
 
                 // 3️⃣ choose active profile
                 const saved = localStorage.getItem("fh_active_profile_id");
-                const found = prof.find(p => String(p.id) === saved);
+                const found = prof.find((p) => String(p.id) === saved);
 
                 if (found) {
                     setActiveProfile(found);
@@ -64,6 +69,43 @@ export default function AppLayout() {
         init();
     }, [nav]);
 
+    // ------------------------------------------------------
+    // 🔔 LOAD NOTIFICATIONS (auto-refresh on profile change)
+    // ------------------------------------------------------
+    useEffect(() => {
+        if (!activeProfile) return;
+        loadNotifications();
+    }, [activeProfile]);
+
+    async function loadNotifications() {
+        try {
+            const r = await api.get("/notifications");
+            const list = r.data.notifications || [];
+            setNotifications(list);
+            setUnreadCount(list.filter((n) => !n.is_read).length);
+        } catch (err) {
+            console.error("load notifications error:", err);
+        }
+    }
+
+    async function markRead(id) {
+        try {
+            await api.post(`/notifications/read/${id}`);
+            await loadNotifications();
+        } catch (err) {
+            console.error("mark read error:", err);
+        }
+    }
+
+    async function markAllRead() {
+        try {
+            await api.post(`/notifications/read-all`);
+            await loadNotifications();
+        } catch (err) {
+            console.error("mark all read error:", err);
+        }
+    }
+
     // ---- LOGOUT ----
     async function handleLogout() {
         try {
@@ -77,20 +119,21 @@ export default function AppLayout() {
     // ---- PROFILE SELECT ----
     async function handleSelectProfile(profile) {
         try {
-            // powiadamiamy backend
             await api.post("/auth/select-profile", { profileId: profile.id });
 
-            // zapis lokalny
             setActiveProfile(profile);
             localStorage.setItem("fh_active_profile_id", profile.id);
 
             setShowProfileChooser(false);
             setProfileMenuOpen(false);
+
+            // reload notifications for new profile
+            loadNotifications();
+
         } catch (err) {
             console.error("select profile error", err);
         }
     }
-
 
     // ---- Avatar helpers ----
     function avatarLetter(p) {
@@ -109,7 +152,7 @@ export default function AppLayout() {
     return (
         <div className="app-layout">
             <header className="app-header">
-                {/* LEFT */}
+
                 <div className="app-header-left">
                     <div className="app-logo-icon" />
                     <span className="app-logo-text">FamilyHub</span>
@@ -122,17 +165,73 @@ export default function AppLayout() {
                     </nav>
                 </div>
 
-                {/* RIGHT */}
                 <div className="app-header-right">
                     <span className="app-user-email">{userEmail}</span>
 
-                    {/* ACTIVE PROFILE SECTION */}
+                    {/* 🔔 NOTIFICATIONS BUTTON */}
+                    <div className="notif-wrapper">
+                        <button
+                            className="notif-button"
+                            onClick={() => setNotifOpen((o) => !o)}
+                        >
+                            🔔
+                            {unreadCount > 0 && (
+                                <span className="notif-badge">{unreadCount}</span>
+                            )}
+                        </button>
+
+                        {notifOpen && (
+                            <div className="notif-dropdown">
+                                <div className="notif-header">
+                                    <span>Notifications</span>
+                                    {unreadCount > 0 && (
+                                        <button className="notif-markall" onClick={markAllRead}>
+                                            Mark all as read
+                                        </button>
+                                    )}
+                                </div>
+
+                                <div className="notif-list">
+                                    {notifications.length === 0 ? (
+                                        <div className="notif-empty">No notifications</div>
+                                    ) : (
+                                        notifications.map((n) => (
+                                            <div
+                                                key={n.id}
+                                                className={
+                                                    "notif-item " + (!n.is_read ? "unread" : "")
+                                                }
+                                                onClick={() => markRead(n.id)}
+                                            >
+                                                <div className="notif-title">{n.title}</div>
+                                                <div className="notif-msg">{n.message}</div>
+                                                <div className="notif-time">
+                                                    {new Date(n.created_at).toLocaleString()}
+                                                </div>
+
+                                                {n.task_id && (
+                                                    <NavLink
+                                                        to={`/chores`}
+                                                        className="notif-link"
+                                                    >
+                                                        View task
+                                                    </NavLink>
+                                                )}
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* ACTIVE PROFILE */}
                     {activeProfile ? (
                         <div className="app-profile-wrapper">
                             <button
                                 type="button"
                                 className="app-profile-button"
-                                onClick={() => setProfileMenuOpen(o => !o)}
+                                onClick={() => setProfileMenuOpen((o) => !o)}
                             >
                                 <div
                                     className="app-profile-avatar"
@@ -150,10 +249,9 @@ export default function AppLayout() {
 
                             {profileMenuOpen && (
                                 <div className="app-profile-menu">
-                                    {profiles.map(p => (
+                                    {profiles.map((p) => (
                                         <button
                                             key={p.id}
-                                            type="button"
                                             className={
                                                 "app-profile-menu-item" +
                                                 (activeProfile?.id === p.id ? " is-active" : "")
@@ -173,7 +271,6 @@ export default function AppLayout() {
                                     <div className="app-profile-menu-separator" />
 
                                     <button
-                                        type="button"
                                         className="app-profile-menu-item logout-item"
                                         onClick={handleLogout}
                                     >
@@ -193,11 +290,13 @@ export default function AppLayout() {
             </header>
 
             <main className="app-main">
-                <Outlet context={{
-                    activeProfile,
-                    profiles,
-                    userEmail
-                }} />
+                <Outlet
+                    context={{
+                        activeProfile,
+                        profiles,
+                        userEmail,
+                    }}
+                />
             </main>
 
             {/* FULLSCREEN PROFILE SELECTOR */}
@@ -229,7 +328,6 @@ export default function AppLayout() {
                         </div>
 
                         <button
-                            type="button"
                             className="profile-chooser-logout"
                             onClick={handleLogout}
                         >

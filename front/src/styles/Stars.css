@@ -1,0 +1,20 @@
+.rating-stars {
+    display: flex;
+    gap: 2px;
+    cursor: pointer;
+}
+
+.star {
+    font-size: 18px;
+    color: #d3d3d3;
+    transition: color 0.15s ease-in-out;
+    user-select: none;
+}
+
+.star.filled {
+    color: #ffc107 !important;
+}
+
+.star:hover {
+    color: #ffda55 !important;
+}

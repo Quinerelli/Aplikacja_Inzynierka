@@ -1,0 +1,87 @@
+.fin-trans-page {
+    padding: 20px;
+}
+
+.trans-title {
+    font-size: 28px;
+    font-weight: 700;
+    margin-bottom: 6px;
+}
+
+.trans-sub {
+    opacity: 0.7;
+    margin-bottom: 20px;
+}
+
+.trans-list {
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+}
+
+.trans-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: white;
+    border-radius: 12px;
+    padding: 15px;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.05);
+}
+
+.trans-icon {
+    width: 45px;
+    height: 45px;
+    border-radius: 12px;
+    font-size: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #ececec;
+}
+
+.trans-info {
+    flex-grow: 1;
+    margin-left: 10px;
+}
+
+.trans-name {
+    font-size: 18px;
+    font-weight: 600;
+}
+
+.trans-buyer {
+    font-size: 14px;
+    opacity: 0.7;
+}
+
+.trans-participants {
+    font-size: 14px;
+    opacity: 0.8;
+}
+
+.trans-participant {
+    margin-right: 6px;
+    font-weight: 500;
+}
+
+.trans-meta {
+    text-align: right;
+}
+
+.trans-amount {
+    font-size: 18px;
+    font-weight: 700;
+}
+
+.trans-date {
+    font-size: 14px;
+    opacity: 0.6;
+}
+
+.trans-meta-info {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+}

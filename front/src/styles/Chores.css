@@ -693,4 +693,103 @@ input[type="datetime-local"] {
 }
 
 
+.rating-stars {
+    display: flex;
+    gap: 4px;
+    cursor: pointer;
+}
 
+.star {
+    font-size: 20px;
+    color: #ddd;
+    transition: 0.2s;
+}
+
+.star-active {
+    color: gold;
+    text-shadow: 0 0 4px rgba(255, 215, 0, 0.8);
+}
+
+.weekly-rating-box {
+    position: absolute;
+    right: 30px;
+    top: 85px;
+    background: #fff7cf;
+    padding: 6px 14px;
+    border-radius: 14px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #444;
+}
+
+.ch-history-scroll {
+    max-height: 520px;
+    overflow-y: auto;
+}
+
+
+.weekly-rating-box {
+    position: absolute;
+    right: 40px;
+    top: 120px;
+    padding: 8px 16px;
+    background: #fff6d5;
+    border-radius: 20px;
+    font-size: 14px;
+    font-weight: 600;
+    color: #444;
+}
+
+
+.weekly-rating-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #b08900;
+}
+
+.weekly-rating-value {
+    font-size: 14px;
+    font-weight: 600;
+    color: #8d6e00;
+}
+
+.weekly-rating-box {
+    position: absolute;
+    top: 80px;          /* trochę poniżej nagłówka */
+    right: 40px;        /* przy prawej krawędzi */
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: #fff9e6;
+    border: 1px solid #ffe2a3;
+    font-size: 12px;
+    color: #b3831b;
+}
+
+.weekly-rating-box.link {
+    cursor: pointer;
+    transition: 0.2s;
+}
+.weekly-rating-box.link:hover {
+    opacity: 0.7;
+}
+
+.rating-summary-box {
+    display: flex;
+    gap: 32px;
+    background: #fff7e6;
+    padding: 16px 24px;
+    border-radius: 12px;
+    margin-bottom: 20px;
+    width: fit-content;
+}
+
+.rating-summary-item .label {
+    font-size: 13px;
+    color: #777;
+}
+
+.rating-summary-item .value {
+    font-size: 20px;
+    font-weight: 700;
+}

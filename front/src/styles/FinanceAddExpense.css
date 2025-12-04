@@ -1,0 +1,127 @@
+.expense-page {
+    padding: 30px;
+    max-width: 600px;
+}
+
+.expense-title {
+    font-size: 28px;
+    margin-bottom: 20px;
+}
+
+.expense-form {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+.expense-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.expense-field input,
+.expense-field select {
+    padding: 10px;
+    border: 1px solid #ccc;
+    border-radius: 8px;
+}
+
+.category-row {
+    display: flex;
+    gap: 10px;
+}
+
+.btn-add-category {
+    background: #00995c;
+    color: white;
+    padding: 8px 14px;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.members-box {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.member-option {
+    border: 1px solid #ddd;
+    padding: 8px 14px;
+    border-radius: 8px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    transition: 0.2s;
+}
+
+.member-option.selected {
+    background: #ccffe8;
+    border-color: #00a86b;
+}
+
+.member-avatar {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    color: white;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+}
+
+.expense-submit-btn {
+    background: #00a86b;
+    color: white;
+    padding: 12px;
+    border: none;
+    border-radius: 10px;
+    cursor: pointer;
+    font-size: 16px;
+}
+
+.modal-backdrop {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0,0,0,0.4);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+}
+
+.modal {
+    background: white;
+    padding: 25px;
+    border-radius: 10px;
+    width: 350px;
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+}
+
+.modal-actions {
+    display: flex;
+    gap: 10px;
+}
+
+.modal-btn {
+    flex: 1;
+    padding: 10px;
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.modal-btn.confirm {
+    background: #00a86b;
+    color: white;
+}
+
+.modal-btn.cancel {
+    background: #ddd;
+}

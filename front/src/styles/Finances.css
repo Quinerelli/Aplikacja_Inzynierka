@@ -1,0 +1,49 @@
+/* Wrapper: pełna wysokość strony */
+.fin-wrapper {
+    height: calc(100vh - 70px); /* 70px = wysokość AppLayout header */
+    background: #f8faf8; /* delikatne pastelowe tło jak screenach */
+}
+
+/* Layout poziomy */
+.fin-layout {
+    display: flex;
+    height: 100%;
+}
+
+/* Sidebar Finance */
+.fin-sidebar {
+    width: 240px;
+    background: #ffffff;
+    border-right: 1px solid #e6e6e6;
+    padding: 28px 20px;
+    display: flex;
+    flex-direction: column;
+}
+
+.fin-sidebar-title {
+    font-size: 1.4rem;
+    font-weight: 700;
+    margin-bottom: 20px;
+    color: #333;
+}
+
+.fin-sidebar-link {
+    font-size: 1.05rem;
+    padding: 10px 0;
+    text-decoration: none;
+    color: #444;
+}
+
+.fin-sidebar-link.active {
+    font-weight: 700;
+    color: #20b16a;
+}
+
+/* MAIN PART */
+.fin-main {
+    flex: 1;
+    padding: 40px;
+    overflow-y: auto;
+    background: #f8faf8; /* ta sama pastelowa z wrappera */
+}
+

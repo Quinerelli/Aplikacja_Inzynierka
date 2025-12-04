@@ -10,14 +10,15 @@ export default function NewChoreModal({ onClose, onCreated }) {
     const [title, setTitle] = useState("");
     const [description, setDescription] = useState("");
     const [dueDate, setDueDate] = useState("");
-    const [assigneeId, setAssigneeId] = useState(""); // na razie tylko UI
+    const [rewardPoints, setRewardPoints] = useState(10);
+
+    const [assigneeId, setAssigneeId] = useState("");
     const [saving, setSaving] = useState(false);
     const [errorMsg, setErrorMsg] = useState("");
 
     useEffect(() => {
         async function loadMembers() {
             try {
-                setLoadingMembers(true);
                 const res = await getFamilyMembers();
                 setFamilyMembers(res.data.members || []);
             } catch (err) {
@@ -26,6 +27,7 @@ export default function NewChoreModal({ onClose, onCreated }) {
                 setLoadingMembers(false);
             }
         }
+
         loadMembers();
     }, []);
 
@@ -41,22 +43,17 @@ export default function NewChoreModal({ onClose, onCreated }) {
         try {
             setSaving(true);
 
-            // 🔥 NOWE: zawsze tworzymy jako "unassigned"
             await createChore({
                 title: title.trim(),
                 description: description.trim() || null,
                 due_date: dueDate ? new Date(dueDate).toISOString() : null,
-                reward_points: null,
-                // backend ustawi status: "unassigned"
-                // i NIE tworzymy jeszcze żadnego assignmentu
+                reward_points: Number(rewardPoints) || 10,
             });
 
             await onCreated();
         } catch (err) {
             console.error("create chore error", err);
-            const msg =
-                err?.response?.data?.error || "Could not create chore. Try again.";
-            setErrorMsg(msg);
+            setErrorMsg(err?.response?.data?.error || "Could not create chore.");
         } finally {
             setSaving(false);
         }
@@ -67,39 +64,31 @@ export default function NewChoreModal({ onClose, onCreated }) {
             <div className="ch-modal">
                 <div className="ch-modal-header">
                     <h2 className="ch-modal-title">New Chore</h2>
-                    <button
-                        type="button"
-                        className="ch-modal-close"
-                        onClick={onClose}
-                    >
-                        ✕
-                    </button>
+                    <button className="ch-modal-close" onClick={onClose}>✕</button>
                 </div>
 
                 <form className="ch-modal-form" onSubmit={handleSubmit}>
+
                     <div className="ch-modal-field">
-                        <label className="ch-modal-label">Title</label>
+                        <label>Title</label>
                         <input
                             className="ch-modal-input"
-                            type="text"
-                            placeholder="e.g. Clean the kitchen"
                             value={title}
                             onChange={(e) => setTitle(e.target.value)}
                         />
                     </div>
 
                     <div className="ch-modal-field">
-                        <label className="ch-modal-label">Description</label>
+                        <label>Description</label>
                         <textarea
                             className="ch-modal-textarea"
-                            placeholder="Optional details..."
                             value={description}
                             onChange={(e) => setDescription(e.target.value)}
                         />
                     </div>
 
                     <div className="ch-modal-field">
-                        <label className="ch-modal-label">Due date</label>
+                        <label>Due Date</label>
                         <input
                             className="ch-modal-input"
                             type="datetime-local"
@@ -108,49 +97,25 @@ export default function NewChoreModal({ onClose, onCreated }) {
                         />
                     </div>
 
-                    {/* To na razie tylko informacyjne – można później wykorzystać
-                       do ręcznego przypisywania, jeśli będziesz chciał */}
                     <div className="ch-modal-field">
-                        <label className="ch-modal-label">Assign to</label>
-                        <select
-                            className="ch-modal-select"
-                            value={assigneeId}
-                            onChange={(e) => setAssigneeId(e.target.value)}
-                        >
-                            <option value="">— Nobody yet —</option>
-                            {loadingMembers ? (
-                                <option>Loading members...</option>
-                            ) : (
-                                familyMembers.map((m) => (
-                                    <option key={m.id} value={m.id}>
-                                        {m.name || "(no name)"}
-                                    </option>
-                                ))
-                            )}
-                        </select>
-                        <p className="ch-modal-hint">
-                            Right now tasks start as <strong>UNASSIGNED</strong>.
-                            Family members can volunteer for a task from the list.
-                        </p>
+                        <label>Reward Points</label>
+                        <input
+                            className="ch-modal-input"
+                            type="number"
+                            min="1"
+                            value={rewardPoints}
+                            onChange={(e) => setRewardPoints(e.target.value)}
+                        />
                     </div>
 
                     {errorMsg && <p className="ch-modal-error">{errorMsg}</p>}
 
                     <div className="ch-modal-actions">
-                        <button
-                            type="button"
-                            className="ch-modal-btn ch-modal-btn-secondary"
-                            onClick={onClose}
-                            disabled={saving}
-                        >
+                        <button className="ch-modal-btn ch-modal-btn-secondary" type="button" onClick={onClose}>
                             Cancel
                         </button>
-                        <button
-                            type="submit"
-                            className="ch-modal-btn ch-modal-btn-primary"
-                            disabled={saving}
-                        >
-                            {saving ? "Saving..." : "Create chore"}
+                        <button className="ch-modal-btn ch-modal-btn-primary" type="submit" disabled={saving}>
+                            {saving ? "Saving..." : "Create Chore"}
                         </button>
                     </div>
                 </form>

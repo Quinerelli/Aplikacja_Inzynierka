@@ -1,0 +1,95 @@
+/* src/styles/Leaderboard.css */
+
+.leaderboard-panel {
+    position: fixed;
+    left: 24px;
+    bottom: 24px;
+    width: 260px;
+    max-height: 340px;
+    background: #ffffff;
+    border-radius: 16px;
+    box-shadow: 0 10px 25px rgba(15, 23, 42, 0.15);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    z-index: 40;
+    overflow: hidden;
+}
+
+.leaderboard-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+}
+
+.leaderboard-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #0f172a;
+}
+
+.leaderboard-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    overflow-y: auto;
+}
+
+.leaderboard-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 4px;
+    border-radius: 10px;
+}
+
+.leaderboard-item:not(:last-child) {
+    margin-bottom: 2px;
+}
+
+.leaderboard-item:hover {
+    background: #f1f5f9;
+}
+
+.leaderboard-rank {
+    width: 20px;
+    text-align: right;
+    font-size: 13px;
+    font-weight: 600;
+    color: #64748b;
+}
+
+.leaderboard-avatar {
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    font-weight: 600;
+    color: #0f172a;
+    flex-shrink: 0;
+}
+
+.leaderboard-info {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+}
+
+.leaderboard-name {
+    font-size: 13px;
+    font-weight: 500;
+    color: #0f172a;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.leaderboard-points {
+    font-size: 12px;
+    color: #64748b;
+}

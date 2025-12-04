@@ -1,0 +1,32 @@
+.reports-page {
+    padding: 20px 40px;
+}
+
+.reports-title {
+    font-size: 34px;
+    font-weight: 700;
+    color: #0a4735;
+}
+
+.reports-sub {
+    opacity: 0.7;
+    margin-bottom: 30px;
+}
+
+.report-card {
+    background: white;
+    padding: 25px;
+    border-radius: 16px;
+    margin-bottom: 35px;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.05);
+}
+
+.top-expense {
+    padding: 8px 0;
+    font-size: 16px;
+}
+
+.top-meta {
+    opacity: 0.6;
+    margin-left: 6px;
+}

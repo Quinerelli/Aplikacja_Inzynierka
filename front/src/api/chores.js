@@ -9,9 +9,9 @@ export function createChore(payload) {
     return api.post("/chores", payload);
 }
 
-export function updateChoreStatus(id, status) {
-    return api.post(`/chores/${id}/status`, { status });
-}
+//export function updateChoreStatus(id, status) {
+    //return api.post(`/chores/${id}/status`, { status });
+//}
 
 export function completeChoreRequest(id) {
     return api.post(`/chores/${id}/complete`);
@@ -35,4 +35,12 @@ export function getChoreHistoryList() {
 
 export function getProfiles() {
     return api.get("/profiles");
+}
+
+export function rateChore(id, { rating, comment = "", profile_id }) {
+    return api.post(`/chores/${id}/rate`, {
+        rating,
+        comment,
+        profile_id
+    });
 }

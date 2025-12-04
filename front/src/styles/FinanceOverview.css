@@ -1,0 +1,167 @@
+.fin-overview {
+    display: flex;
+    flex-direction: column;
+}
+
+.fin-title {
+    font-size: 2rem;
+    margin-bottom: 5px;
+    font-weight: 800;
+    color: #184c35;
+}
+
+.fin-sub {
+    margin-bottom: 25px;
+    color: #4a6a5a;
+}
+
+.fin-grid {
+    display: flex;
+    gap: 35px;
+}
+
+/* LEFT / RIGHT LAYOUT */
+.fin-left {
+    width: 65%;
+}
+
+.fin-right {
+    width: 35%;
+}
+
+/* CARD STYLE */
+.fin-card {
+    background: white;
+    padding: 22px 25px;
+    border-radius: 15px;
+    margin-bottom: 25px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+}
+
+.card-title {
+    font-size: 1.3rem;
+    font-weight: 700;
+    margin-bottom: 15px;
+}
+
+/* TREASURE IMAGE */
+.treasure-img {
+    width: 100%;
+    height: 170px;
+    background: url("https://i.imgur.com/COjV3ZJ.png") center/contain no-repeat;
+}
+
+/* TREASURE NUMBERS */
+.treasure-amount {
+    text-align: center;
+    font-size: 1.2rem;
+    margin-top: 10px;
+    font-weight: 700;
+}
+
+/* PROGRESS BAR */
+.treasure-bar {
+    width: 100%;
+    height: 13px;
+    background: #eee;
+    border-radius: 20px;
+    margin: 12px 0;
+    overflow: hidden;
+}
+
+.treasure-bar-fill {
+    height: 100%;
+    background: #ffc94d;
+    border-radius: 20px;
+}
+
+/* SMALL NOTE */
+.treasure-note {
+    text-align: center;
+    color: #6c8b7a;
+    margin-top: 4px;
+}
+
+/* CATEGORY LIST */
+.cat-row {
+    display: flex;
+    align-items: center;
+    margin-bottom: 15px;
+}
+
+.cat-icon {
+    font-size: 1.7rem;
+    margin-right: 12px;
+}
+
+.cat-info {
+    flex: 1;
+}
+
+.cat-name {
+    font-weight: 600;
+}
+
+.cat-sub {
+    color: #777;
+    font-size: 0.9rem;
+    margin-bottom: 5px;
+}
+
+.cat-bar {
+    width: 100%;
+    height: 8px;
+    background: #eee;
+    border-radius: 20px;
+    overflow: hidden;
+}
+
+.cat-bar-fill {
+    height: 100%;
+    border-radius: 20px;
+}
+
+.cat-percent {
+    width: 45px;
+    text-align: right;
+    font-weight: 600;
+}
+
+/* MAP PANEL */
+.map-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.map-row {
+    display: flex;
+    justify-content: space-between;
+}
+
+.map-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    display: inline-block;
+    margin-right: 6px;
+}
+
+/* MILESTONE */
+.milestone-card {
+    background: #fff9d4;
+}
+
+.milestone-text {
+    color: #6b5a27;
+    margin-bottom: 15px;
+}
+
+.play-sound-btn {
+    padding: 10px 20px;
+    border: none;
+    background: #ffd056;
+    border-radius: 10px;
+    font-weight: 700;
+    cursor: pointer;
+}

@@ -9,156 +9,121 @@ import {
     completeChoreRequest,
     getChoreHistory,
     takeChoreRequest,
+    getChoreHistoryList
 } from "../../api/chores.js";
 
 import NewChoreModal from "./NewChoreModal.jsx";
+import LeaderboardPanel from "../../components/LeaderboardPanel.jsx";
 
 export default function ChoresListView() {
     const location = useLocation();
     const { activeProfile } = useOutletContext();
 
     const [chores, setChores] = useState([]);
+    const [leaderboard, setLeaderboard] = useState([]);
+
     const [loading, setLoading] = useState(true);
-    const [userId, setUserId] = useState(null);
     const [showModal, setShowModal] = useState(false);
-
     const [expandedTaskId, setExpandedTaskId] = useState(null);
-
     const [historyTaskId, setHistoryTaskId] = useState(null);
     const [history, setHistory] = useState([]);
     const [historyLoading, setHistoryLoading] = useState(false);
 
-    // tryb
     let mode = "all";
     if (location.pathname.endsWith("/my")) mode = "my";
     else if (location.pathname.endsWith("/assigned")) mode = "assigned";
     else if (location.pathname.endsWith("/completed")) mode = "completed";
 
-    // load chores
     useEffect(() => {
         async function load() {
             try {
                 setLoading(true);
 
-                const [meRes, choresRes] = await Promise.all([me(), getChores()]);
-                setUserId(meRes.data.user?.id || null);
-                setChores(choresRes.data.chores || []);
+                await me();
 
-            } catch (err) {
-                console.error("load chores error", err);
+                if (mode === "completed") {
+                    const histRes = await getChoreHistoryList();
+                    setChores(histRes.data.history || []);
+                } else {
+                    const choresRes = await getChores();
+                    setChores(choresRes.data.chores || []);
+                    setLeaderboard(choresRes.data.leaderboard || []);
+                }
             } finally {
                 setLoading(false);
             }
         }
-
         load();
-    }, []);
+    }, [location.pathname]);
+
+    useEffect(() => {
+        const timer = setInterval(() => refreshChores(), 10000);
+        return () => clearInterval(timer);
+    }, [mode]);
 
     async function refreshChores() {
-        try {
+        if (mode === "completed") {
+            const histRes = await getChoreHistoryList();
+            setChores(histRes.data.history || []);
+        } else {
             const res = await getChores();
             setChores(res.data.chores || []);
-        } catch (err) {
-            console.error("refresh chores error", err);
+            setLeaderboard(res.data.leaderboard || []);
         }
     }
 
-    async function handleMarkDone(taskId) {
-        try {
-            await completeChoreRequest(taskId);
-            await refreshChores();
-            if (historyTaskId === taskId) loadHistory(taskId);
-        } catch (err) {
-            console.error("mark done error", err);
-        }
+    async function handleMarkDone(id) {
+        await completeChoreRequest(id);
+        await refreshChores();
     }
 
-    async function handleTakeTask(taskId) {
-        try {
-            await takeChoreRequest(taskId);
-            await refreshChores();
-            if (historyTaskId === taskId) loadHistory(taskId);
-        } catch (err) {
-            console.error("take error", err);
-        }
+    async function handleTakeTask(id) {
+        await takeChoreRequest(id);
+        await refreshChores();
     }
 
     async function loadHistory(taskId) {
-        try {
-            setHistoryLoading(true);
-            setHistoryTaskId(taskId);
-            const res = await getChoreHistory(taskId);
-            setHistory(res.data.history || []);
-        } catch (err) {
-            console.error("history error", err);
-        } finally {
-            setHistoryLoading(false);
-        }
+        setHistoryTaskId(taskId);
+        setHistoryLoading(true);
+        const res = await getChoreHistory(taskId);
+        setHistory(res.data.history || []);
+        setHistoryLoading(false);
     }
 
-    // -------------------------
-    //     FILTROWANIE
-    // -------------------------
-
-    const filtered = chores.filter((chore) => {
-
-        // COMPLETED — zadania ukończone przez aktywny profil
+    const filtered = chores.filter((c) => {
         if (mode === "completed") {
             return (
-                (chore.status === "done" || chore.status === "verified") &&
-                (chore.timeline || []).some(
-                    (ev) =>
-                        ev.action === "completed" &&
-                        ev.profile_id === activeProfile?.id
-                )
+                (c.status === "done" || c.status === "verified") &&
+                (c.timeline || []).some(ev => ev.action === "completed" && ev.profile_id === activeProfile?.id)
             );
         }
 
-        // MY CHORES
         if (mode === "my") {
-            return (chore.assignees || []).some(
-                (a) => a.member?.id === activeProfile?.id
-            );
+            return (c.assignees || []).some(a => a.member?.id === activeProfile?.id);
         }
 
-        // ASSIGNED BY ME
         if (mode === "assigned") {
-            return chore.created_by_profile === activeProfile?.id;
+            return c.created_by_profile === activeProfile?.id;
         }
 
         return true;
     });
 
-    function formatDateTime(dateStr) {
-        if (!dateStr) return "—";
-        const d = new Date(dateStr);
-        return `${d.toLocaleDateString()} ${d
-            .toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-            .replace(":", ".")}`;
-    }
-
-    function statusLabel(st) {
-        switch (st) {
-            case "unassigned": return "UNASSIGNED";
-            case "assigned": return "ASSIGNED";
-            case "in_progress": return "IN PROGRESS";
-            case "done": return "DONE";
-            case "verified": return "VERIFIED";
-            default: return st;
-        }
-    }
-
-    function toggleExpand(taskId) {
-        setExpandedTaskId((prev) => (prev === taskId ? null : taskId));
+    function formatDateTime(d) {
+        if (!d) return "—";
+        const t = new Date(d);
+        return (
+            t.toLocaleDateString() +
+            " " +
+            t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }).replace(":", ".")
+        );
     }
 
     function titleByMode() {
-        switch (mode) {
-            case "my": return "My Chores";
-            case "assigned": return "Assigned by Me";
-            case "completed": return "Completed Chores";
-            default: return "Household Chores";
-        }
+        if (mode === "my") return "My Chores";
+        if (mode === "assigned") return "Assigned by Me";
+        if (mode === "completed") return "Completed Chores";
+        return "Household Chores";
     }
 
     return (
@@ -167,14 +132,10 @@ export default function ChoresListView() {
             <div className="ch-header-row">
                 <div>
                     <h1 className="ch-heading">{titleByMode()}</h1>
-                    <p className="ch-sub">Create tasks and manage them.</p>
+                    <p className="ch-sub">Create tasks, track progress.</p>
                 </div>
 
-                <button
-                    type="button"
-                    className="ch-new-chore-btn"
-                    onClick={() => setShowModal(true)}
-                >
+                <button className="ch-new-chore-btn" onClick={() => setShowModal(true)}>
                     + New Chore
                 </button>
             </div>
@@ -188,116 +149,60 @@ export default function ChoresListView() {
                     <span></span>
                 </div>
 
-                {filtered.map((t) => {
-                    const assignee =
-                        (t.assignees || []).find((a) => a.member)?.member?.name ||
-                        "Unassigned";
+                {filtered.map((t) => (
+                    <React.Fragment key={t.id}>
 
-                    const expanded = expandedTaskId === t.id;
-                    const completed =
-                        t.status === "done" || t.status === "verified";
+                        <div
+                            className="ch-table-row ch-table-row-clickable"
+                            onClick={(e) => {
+                                if (e.target.closest(".ch-row-actions")) return;
+                                setExpandedTaskId(prev => prev === t.id ? null : t.id);
+                            }}
+                        >
+                            <span>{t.title}</span>
+                            <span>{t.assignees?.[0]?.member?.name || "Unassigned"}</span>
+                            <span>{formatDateTime(t.due_date)}</span>
+                            <span className={"ch-status " + (t.status === "done" ? "completed" : "pending")}>
+                                {t.status.toUpperCase()}
+                            </span>
 
-                    return (
-                        <React.Fragment key={t.id}>
-                            <div
-                                className="ch-table-row ch-table-row-clickable"
-                                onClick={(e) => {
-                                    if (e.target.closest(".ch-row-actions")) return;
-                                    toggleExpand(t.id);
-                                }}
-                            >
-                                <span>{t.title}</span>
-                                <span>{assignee}</span>
-                                <span>{formatDateTime(t.due_date)}</span>
+                            <span className="ch-row-actions">
+                                {!(t.status === "done") && t.status === "unassigned" && (
+                                    <button className="ch-row-btn" onClick={() => handleTakeTask(t.id)}>
+                                        Take task
+                                    </button>
+                                )}
 
-                                <span className={"ch-status " + (completed ? "completed" : "pending")}>
-                                    {statusLabel(t.status)}
-                                </span>
+                                {!(t.status === "done") && t.status !== "unassigned" && (
+                                    <button className="ch-row-btn" onClick={() => handleMarkDone(t.id)}>
+                                        Mark done
+                                    </button>
+                                )}
+                            </span>
+                        </div>
 
-                                <span className="ch-row-actions">
-                                    {!completed && t.status === "unassigned" && (
-                                        <button
-                                            className="ch-row-btn"
-                                            onClick={() => handleTakeTask(t.id)}
-                                        >
-                                            Take task
-                                        </button>
-                                    )}
+                        {expandedTaskId === t.id && (
+                            <div className="ch-details-row">
+                                <div className="ch-details-box">
 
-                                    {!completed && t.status !== "unassigned" && (
-                                        <button
-                                            className="ch-row-btn"
-                                            onClick={() => handleMarkDone(t.id)}
-                                        >
-                                            Mark done
-                                        </button>
-                                    )}
-                                </span>
-                            </div>
+                                    <h3 className="ch-details-title">Task details</h3>
 
-                            {expanded && (
-                                <div className="ch-details-row">
-                                    <div className="ch-details-box">
-                                        <h3 className="ch-details-title">Task details</h3>
-
-                                        <div className="ch-details-line">
-                                            <div className="ch-details-label">Description:</div>
-                                            <div className="ch-details-value">
-                                                {t.description || "—"}
-                                            </div>
-                                        </div>
-
-                                        <div className="ch-details-line">
-                                            <div className="ch-details-label">Due:</div>
-                                            <div className="ch-details-value">
-                                                {formatDateTime(t.due_date)}
-                                            </div>
-                                        </div>
-
-                                        <div className="ch-details-line">
-                                            <div className="ch-details-label">Assigned to:</div>
-                                            <div className="ch-details-value">
-                                                {assignee}
-                                            </div>
-                                        </div>
-
-                                        <div className="ch-details-line">
-                                            <div className="ch-details-label">Status:</div>
-                                            <div className="ch-details-value">
-                                                {statusLabel(t.status)}
-                                            </div>
-                                        </div>
-
-                                        {historyTaskId === t.id && (
-                                            <div className="ch-details-history">
-                                                <h4 className="ch-history-subtitle">History</h4>
-
-                                                {historyLoading ? (
-                                                    <p className="ch-info">Loading history...</p>
-                                                ) : history.length === 0 ? (
-                                                    <p className="ch-empty">No history.</p>
-                                                ) : (
-                                                    <ul className="ch-history-list">
-                                                        {history.map((h) => (
-                                                            <li key={h.id} className="ch-history-item">
-                                                                <span className="ch-history-action">
-                                                                    {h.action}
-                                                                </span>
-                                                                <span className="ch-history-date">
-                                                                    {new Date(h.created_at).toLocaleString()}
-                                                                </span>
-                                                            </li>
-                                                        ))}
-                                                    </ul>
-                                                )}
-                                            </div>
-                                        )}
+                                    <div className="ch-details-line">
+                                        <div className="ch-details-label">Description:</div>
+                                        <div className="ch-details-value">{t.description || "—"}</div>
                                     </div>
+
+                                    <div className="ch-details-line">
+                                        <div className="ch-details-label">Due:</div>
+                                        <div className="ch-details-value">{formatDateTime(t.due_date)}</div>
+                                    </div>
+
                                 </div>
-                            )}
-                        </React.Fragment>
-                    );
-                })}
+                            </div>
+                        )}
+
+                    </React.Fragment>
+                ))}
             </div>
 
             {showModal && (
@@ -309,6 +214,8 @@ export default function ChoresListView() {
                     }}
                 />
             )}
+
+            <LeaderboardPanel leaderboard={leaderboard} />
         </div>
     );
 }

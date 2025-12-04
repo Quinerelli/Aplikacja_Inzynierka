@@ -176,6 +176,60 @@ async function getActorProfile(req, user, familyId) {
     return fallback || null;
 }
 
+// ========================================================================
+// NOTIFICATIONS — HELPERS
+// ========================================================================
+async function sendNotificationToProfile({
+                                             profileId,
+                                             familyId,
+                                             type,
+                                             title,
+                                             message,
+                                             taskId = null
+                                         }) {
+    if (!profileId) return;
+
+    const { error } = await supabaseAdmin
+        .from("notifications")
+        .insert({
+            recipient_profile_id: profileId,
+            family_id: familyId,
+            type,
+            title,
+            message,
+            task_id: taskId,
+            read_at: null
+        });
+
+    if (error) console.error("sendNotificationToProfile error:", error);
+}
+
+async function notifyFamilyExcept(familyId, exceptProfileId, notif) {
+    const { data: members } = await supabaseAdmin
+        .from("family_members")
+        .select("id")
+        .eq("family_id", familyId);
+
+    if (!members) return;
+
+    for (const m of members) {
+        if (m.id === exceptProfileId) continue;
+
+        await supabaseAdmin.from("notifications").insert({
+            family_id: familyId,
+            recipient_profile_id: m.id,
+            type: notif.type,
+            title: notif.title,
+            message: notif.message,
+            task_id: notif.taskId || null,
+            is_read: false,
+            read_at: null
+        });
+    }
+}
+
+
+
 // ----------------------------------
 // AUTH: SIGNUP
 // ----------------------------------
@@ -329,6 +383,7 @@ app.post("/families", async (req, res) => {
     res.json({ message: "Family created", familyId: fam.id });
 });
 
+
 app.get("/families/me", async (req, res) => {
     const user = await getUserFromCookies(req);
     if (!user) return res.status(401).json({ error: "No session" });
@@ -396,23 +451,51 @@ app.get("/families/me/members", async (req, res) => {
 // AUTO FAIL OVERDUE TASKS
 // ========================================================================
 async function autoFailOverdueTasks(familyId) {
-    const nowIso = new Date().toISOString();
+    // Supabase timestamp without time zone — usuwa końcówkę Z
+    const utcNow = new Date().toISOString().slice(0, 19);
 
+    // pobierz tylko te taski, które MAJĄ due_date
     const { data: overdue } = await supabaseAdmin
         .from("tasks")
-        .select("id")
+        .select("id, reward_points, due_date")
         .eq("family_id", familyId)
         .in("status", ["unassigned", "assigned"])
-        .lt("due_date", nowIso);
+        .not("due_date", "is", null)
+        .lt("due_date", utcNow);
 
     if (!overdue || overdue.length === 0) return;
 
-    const ids = overdue.map((t) => t.id);
+    const ids = overdue.map(t => t.id);
 
-    await supabaseAdmin.from("tasks").update({ status: "failed" }).in("id", ids);
+    // ustaw FAILED
+    await supabaseAdmin
+        .from("tasks")
+        .update({ status: "failed" })
+        .in("id", ids);
 
-    const events = ids.map((x) => ({
-        task_id: x,
+    // odejmij punkty wykonawcy
+    for (const task of overdue) {
+        const reward = task.reward_points || 10;
+
+        const { data: lastAssign } = await supabaseAdmin
+            .from("task_assignments")
+            .select("profile_id")
+            .eq("task_id", task.id)
+            .order("assigned_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+        if (lastAssign?.profile_id) {
+            await supabaseAdmin.rpc("increment_points", {
+                profile_id: lastAssign.profile_id,
+                amount: -reward
+            });
+        }
+    }
+
+    // historia
+    const events = ids.map(id => ({
+        task_id: id,
         user_id: null,
         profile_id: null,
         action: "failed",
@@ -421,9 +504,7 @@ async function autoFailOverdueTasks(familyId) {
     await supabaseAdmin.from("task_history").insert(events);
 }
 
-// ========================================================================
-// CHORES — ACTIVE TASKS
-// ========================================================================
+
 // ========================================================================
 // CHORES — ACTIVE TASKS
 // ========================================================================
@@ -481,7 +562,16 @@ app.get("/chores", async (req, res) => {
         };
     });
 
-    res.json({ chores: output });
+    const { data: leaderboard } = await supabaseAdmin
+        .from("family_members")
+        .select("id, name, avatar_color, points")
+        .eq("family_id", familyId)
+        .order("points", { ascending: false });
+
+    res.json({
+        chores: output,
+        leaderboard: leaderboard || []
+    });
 });
 
 
@@ -491,7 +581,7 @@ app.post("/chores", async (req, res) => {
     if (!user) return res.status(401).json({ error: "No session" });
     if (!familyId) return res.status(400).json({ error: "No family" });
 
-    const { title, description, due_date, assignee_member_id } = req.body;
+    const { title, description, due_date, assignee_member_id, reward_points = 10 } = req.body;
     if (!title) return res.status(400).json({ error: "Title required" });
 
     let status = assignee_member_id ? "assigned" : "unassigned";
@@ -509,6 +599,7 @@ app.post("/chores", async (req, res) => {
             description,
             due_date,
             status,
+            reward_points,
         })
         .select("*")
         .single();
@@ -543,6 +634,15 @@ app.post("/chores", async (req, res) => {
         action: "created",
     });
 
+    // notify family members except author
+    await notifyFamilyExcept(familyId, actorProfile?.id, {
+        type: "chore_created",
+        title: "New Task Created",
+        message: `${actorProfile?.name || "Someone"} created a new task: ${title}`,
+        taskId: task.id
+    });
+
+
     res.json({ message: "Task created", task });
 });
 
@@ -576,10 +676,31 @@ app.post("/chores/:id/take", async (req, res) => {
         action: "taken",
     });
 
+    // notify task creator (the person who created the task)
+    const { data: tCreator } = await supabaseAdmin
+        .from("tasks")
+        .select("created_by_profile")
+        .eq("id", taskId)
+        .maybeSingle();
+
+    if (tCreator?.created_by_profile && tCreator.created_by_profile !== actorProfile.id) {
+        await supabaseAdmin.from("notifications").insert({
+            recipient_profile_id: tCreator.created_by_profile,
+            family_id: familyId,
+            type: "chore_taken",
+            title: "Task Accepted",
+            message: `${actorProfile.name} took the task.`,
+            task_id: taskId
+        });
+    }
+
+
     res.json({ ok: true });
 });
 
-// COMPLETE TASK
+// ========================================================================
+// COMPLETE TASK — poprawiona wersja
+// ========================================================================
 app.post("/chores/:id/complete", async (req, res) => {
     const { user, familyId } = await getUserAndFamily(req);
     if (!user) return res.status(401).json({ error: "No session" });
@@ -588,26 +709,79 @@ app.post("/chores/:id/complete", async (req, res) => {
     const taskId = Number(req.params.id);
     if (!taskId) return res.status(400).json({ error: "Bad task id" });
 
-    const actorProfile = await getActorProfile(req, user, familyId);
-
     const now = new Date().toISOString();
 
-    await supabaseAdmin.from("tasks").update({ status: "done" }).eq("id", taskId);
+    // kto był przypisany
+    const { data: assignment } = await supabaseAdmin
+        .from("task_assignments")
+        .select("*")
+        .eq("task_id", taskId)
+        .order("assigned_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
 
+    const completedProfileId = assignment?.profile_id || null;
+
+    // ustaw DONE
+    await supabaseAdmin
+        .from("tasks")
+        .update({ status: "done" })
+        .eq("id", taskId);
+
+    // zakończ assignment
     await supabaseAdmin
         .from("task_assignments")
         .update({ completed_at: now })
         .eq("task_id", taskId);
 
+    // historia
     await supabaseAdmin.from("task_history").insert({
         task_id: taskId,
         user_id: user.id,
-        profile_id: actorProfile ? actorProfile.id : null,
+        profile_id: completedProfileId,
         action: "completed",
     });
 
+    // powiadomienie creatorowi
+    const { data: tCreator } = await supabaseAdmin
+        .from("tasks")
+        .select("created_by_profile")
+        .eq("id", taskId)
+        .maybeSingle();
+
+    if (tCreator?.created_by_profile && tCreator.created_by_profile !== completedProfileId) {
+        await supabaseAdmin.from("notifications").insert({
+            recipient_profile_id: tCreator.created_by_profile,
+            family_id: familyId,
+            type: "chore_completed",
+            title: "Task Completed",
+            message: `Task was completed.`,
+            task_id: taskId
+        });
+    }
+
+    // ❗ dodajemy punkty wykonawcy
+    if (completedProfileId) {
+
+        // pobierz reward_points
+        const { data: t } = await supabaseAdmin
+            .from("tasks")
+            .select("reward_points")
+            .eq("id", taskId)
+            .maybeSingle();
+
+        if (t?.reward_points) {
+            await supabaseAdmin.rpc("increment_points", {
+                profile_id: completedProfileId,
+                amount: t.reward_points
+            });
+        }
+    }
+
     res.json({ message: "Completed" });
 });
+
+
 
 // SINGLE TASK HISTORY
 app.get("/chores/:id/history", async (req, res) => {
@@ -622,6 +796,9 @@ app.get("/chores/:id/history", async (req, res) => {
     res.json({ history: data || [] });
 });
 
+// ========================================================================
+// FULL HISTORY PAGE — poprawiona wersja
+// ========================================================================
 // FULL HISTORY PAGE
 app.get("/chores/history", async (req, res) => {
     try {
@@ -640,24 +817,24 @@ app.get("/chores/history", async (req, res) => {
 
         if (!tasks || tasks.length === 0) return res.json({ history: [] });
 
-        const ids = tasks.map((t) => t.id);
+        const ids = tasks.map(t => t.id);
 
+        // wszystkie assigny
         const { data: assigns } = await supabaseAdmin
             .from("task_assignments")
             .select("*")
             .in("task_id", ids);
 
+        // profil rodziny
         const { data: members } = await supabaseAdmin
             .from("family_members")
             .select("*")
             .eq("family_id", familyId);
 
-        // 👉 mapujemy po profile_id
         const memberMap = new Map();
-        (members || []).forEach((m) => {
-            memberMap.set(m.id, m);
-        });
+        members?.forEach(m => memberMap.set(m.id, m));
 
+        // historia zdarzeń
         const { data: hist } = await supabaseAdmin
             .from("task_history")
             .select("*")
@@ -665,34 +842,49 @@ app.get("/chores/history", async (req, res) => {
             .order("created_at", { ascending: true });
 
         const timelineMap = new Map();
-        (hist || []).forEach((h) => {
+        hist?.forEach(h => {
             if (!timelineMap.has(h.task_id)) timelineMap.set(h.task_id, []);
             timelineMap.get(h.task_id).push(h);
         });
 
-        const final = tasks.map((t) => {
-            const taskAssigns = (assigns || []).filter((a) => a.task_id === t.id);
-            const lastAssign = taskAssigns[taskAssigns.length - 1];
+        // ⭐⭐ OCENY — TO BYŁO BRAK
+        const { data: ratings } = await supabaseAdmin
+            .from("task_ratings")
+            .select("*")
+            .in("task_id", ids);
+
+        // składanie danych
+        const final = tasks.map(t => {
+            const taskAssigns = assigns?.filter(a => a.task_id === t.id) || [];
+            const finalAssignee = taskAssigns.at(-1);
 
             return {
                 ...t,
-                finalAssignee: lastAssign?.profile_id
-                    ? memberMap.get(lastAssign.profile_id) || null
-                    : null,
-                assignees: taskAssigns.map((a) => ({
+                assignees: taskAssigns.map(a => ({
                     ...a,
-                    member: a.profile_id ? (memberMap.get(a.profile_id) || null) : null,
+                    member: a.profile_id ? memberMap.get(a.profile_id) : null,
                 })),
+
+                finalAssignee: finalAssignee?.profile_id
+                    ? memberMap.get(finalAssignee.profile_id)
+                    : null,
+
                 timeline: timelineMap.get(t.id) || [],
+
+                // ⭐ DODANE: WSZYSTKIE RATINGI TEGO ZADANIA
+                ratings: ratings?.filter(r => r.task_id === t.id) || []
             };
         });
 
         res.json({ history: final });
+
     } catch (err) {
         console.error("GET /chores/history error:", err);
         res.status(500).json({ error: "Server error" });
     }
 });
+
+
 
 // wybór profilu (używane przez AppLayout)
 app.post("/auth/select-profile", async (req, res) => {
@@ -726,6 +918,882 @@ app.get("/profiles", async (req, res) => {
 
     res.json({ profiles: members });
 });
+
+
+// ========================================================================
+// NOTIFICATIONS — ENDPOINTS
+// ========================================================================
+
+// Pobierz powiadomienia aktywnego profilu
+app.get("/notifications", async (req, res) => {
+    const user = await getUserFromCookies(req);
+    if (!user) return res.status(401).json({ error: "No session" });
+
+    const active = await getActiveProfile(req);
+    if (!active) return res.status(401).json({ error: "No active profile" });
+
+    const { data } = await supabaseAdmin
+        .from("notifications")
+        .select("*")
+        .eq("recipient_profile_id", active.id)
+        .order("created_at", { ascending: false });
+
+    res.json({ notifications: data || [] });
+});
+
+// Oznacz jedną jako przeczytaną
+app.post("/notifications/read/:id", async (req, res) => {
+    const id = Number(req.params.id);
+
+    await supabaseAdmin
+        .from("notifications")
+        .update({ is_read: true })
+        .eq("id", id);
+
+    res.json({ ok: true });
+});
+
+// Oznacz wszystkie jako przeczytane
+app.post("/notifications/read-all", async (req, res) => {
+    const active = await getActiveProfile(req);
+    if (!active) return res.status(401).json({ error: "No active profile" });
+
+    await supabaseAdmin
+        .from("notifications")
+        .update({ is_read: true })
+        .eq("recipient_profile_id", active.id);
+
+    res.json({ ok: true });
+});
+
+// RATE TASK — allow only ONE rating per profile per task
+app.post("/chores/:id/rate", async (req, res) => {
+    const taskId = Number(req.params.id);
+    const { rating, comment = "" } = req.body;
+
+    if (!taskId || !rating)
+        return res.status(400).json({ error: "Bad data" });
+
+    const { user, familyId } = await getUserAndFamily(req);
+    if (!user) return res.status(401).json({ error: "No session" });
+
+    const activeProfile = await getActiveProfile(req);
+    if (!activeProfile)
+        return res.status(401).json({ error: "No active profile" });
+
+    // 1️⃣ CHECK IF THIS PROFILE ALREADY RATED THIS TASK
+    const { data: existing } = await supabaseAdmin
+        .from("task_ratings")
+        .select("id")
+        .eq("task_id", taskId)
+        .eq("rated_by_profile_id", activeProfile.id)
+        .maybeSingle();
+
+    if (existing) {
+        return res.status(409).json({
+            error: "Rating already submitted"
+        });
+    }
+
+    // 2️⃣ INSERT NEW RATING
+    const { error } = await supabaseAdmin
+        .from("task_ratings")
+        .insert({
+            task_id: taskId,
+            rated_by_profile_id: activeProfile.id,
+            rating,
+            comment,
+        });
+
+    if (error) {
+        console.error("rating insert error", error);
+        return res.status(500).json({ error: "Failed to rate" });
+    }
+
+    // 3️⃣ ADD POINTS
+    const addPoints = Math.ceil(rating);
+    await supabaseAdmin.rpc("increment_points", {
+        profile_id: activeProfile.id,
+        amount: addPoints
+    });
+
+    return res.json({ ok: true });
+});
+
+
+app.get("/profiles/:id/ratings", async (req, res) => {
+    const profileId = Number(req.params.id);
+    if (!profileId) return res.status(400).json({ error: "Bad profile id" });
+
+    // zadania wykonane przez ten profil
+    const { data: tasks } = await supabaseAdmin
+        .from("tasks")
+        .select("id, title, due_date, status")
+        .in("status", ["done", "verified"]);
+
+    if (!tasks) return res.json({ ratings: [] });
+
+    const taskIds = tasks.map(t => t.id);
+
+    const { data: ratings } = await supabaseAdmin
+        .from("task_ratings")
+        .select("*")
+        .in("task_id", taskIds);
+
+    res.json({
+        tasks,
+        ratings: ratings || []
+    });
+});
+
+
+// =============== FINANCES API ===============
+// --------------------------------------------
+// GET /finances/overview
+// --------------------------------------------
+app.get("/finances/overview", async (req, res) => {
+    const prof = await getActiveProfile(req);
+
+    // Pobierz cele oszczędności
+    const goals = await supabaseAdmin
+        .from("savings_goals")
+        .select("*")
+        .eq("family_id", prof.family_id);
+
+    // Pobierz budżet kategorii
+    const budget = await supabaseAdmin
+        .from("budget_categories")
+        .select("*, categories(name, color, icon)")
+        .eq("family_id", prof.family_id);
+
+    // Pobierz wydatki
+    const expenses = await supabaseAdmin
+        .from("expenses")
+        .select("*")
+        .eq("family_id", prof.family_id);
+
+    res.json({
+        goals: goals.data || [],
+        categories: budget.data || [],
+        expenses: expenses.data || []
+    });
+});
+
+// ================================================================
+// GET /finances/transactions — FULL JOINED TRANSACTION LIST
+// ================================================================
+// --------------------------------------------
+// GET /finances/transactions
+// --------------------------------------------
+app.get("/finances/transactions", async (req, res) => {
+    const prof = await getActiveProfile(req);
+    if (!prof) {
+        return res.status(401).json({ error: "No active profile" });
+    }
+
+    const { data, error } = await supabaseAdmin
+        .from("expenses")
+        .select(`
+            id,
+            amount,
+            date,
+            description,
+            title,
+            created_at,
+            profile:profile_id (
+                id,
+                name,
+                avatar_color
+            ),
+            category:category_id (
+                id,
+                name,
+                type
+            ),
+            participants:expense_participants (
+                id,
+                profile_id,
+                member:profile_id (
+                    id,
+                    name,
+                    avatar_color
+                )
+            )
+        `)
+        .eq("family_id", prof.family_id)
+        .order("date", { ascending: false });
+
+    if (error) {
+        console.error("transactions error:", error);
+        return res.status(500).json({ error: "Failed to load transactions" });
+    }
+
+    res.json({ transactions: data || [] });
+});
+
+
+
+
+
+// --------------------------------------------
+// POST /finances/transactions
+// --------------------------------------------
+// --------------------------------------------
+// POST /finances/transactions
+// --------------------------------------------
+app.post("/finances/transactions", async (req, res) => {
+    const prof = await getActiveProfile(req);
+
+    if (!prof) {
+        return res.status(401).json({ error: "No active profile selected" });
+    }
+
+    const { amount, description, category_id, date, participants } = req.body;
+    const finalTitle = description || "Expense";
+
+    if (!category_id) {
+        return res.status(400).json({ error: "Missing category_id" });
+    }
+
+    const { data: expense, error } = await supabaseAdmin
+        .from("expenses")
+        .insert([{
+            amount,
+            description,
+            title: finalTitle,
+            date,
+            category_id,
+            family_id: prof.family_id,
+            profile_id: prof.id
+        }])
+        .select()
+        .single();
+
+    if (error) {
+        console.error("expense insert error:", error);
+        return res.status(500).json({ error: "Insert failed" });
+    }
+
+    // participants to tablica ID PROFILI (family_members.id)
+    if (participants && participants.length > 0) {
+        const rows = participants.map(pid => ({
+            expense_id: expense.id,
+            profile_id: pid
+        }));
+
+        const { error: epErr } = await supabaseAdmin
+            .from("expense_participants")
+            .insert(rows);
+
+        if (epErr) {
+            console.error("expense_participants insert error:", epErr);
+            // nie przerywamy – sam wydatek już istnieje
+        }
+    }
+
+    res.json({ success: true, expense });
+});
+
+
+
+// --------------------------------------------
+// GET /finances/budget
+// --------------------------------------------
+app.get("/finances/budget", async (req, res) => {
+    const prof = await getActiveProfile(req);
+
+    const now = new Date();
+    const month = now.getMonth() + 1;
+    const year = now.getFullYear();
+
+    // 1. Pobierz budżet
+    const { data: budgetRow } = await supabaseAdmin
+        .from("budgets")
+        .select("*")
+        .eq("family_id", prof.family_id)
+        .eq("month", month)
+        .eq("year", year)
+        .maybeSingle();
+
+    const totalLimit = budgetRow?.total_limit || 0;
+
+    // 2. Suma wydatków tego miesiąca
+    const { data: expenses } = await supabaseAdmin
+        .from("expenses")
+        .select("amount, date")
+        .eq("family_id", prof.family_id);
+
+    const totalSpent = expenses
+        ?.filter(e => {
+            const d = new Date(e.date);
+            return d.getMonth() + 1 === month && d.getFullYear() === year;
+        })
+        .reduce((sum, e) => sum + Number(e.amount), 0) || 0;
+
+    res.json({ limit: totalLimit, totalSpent });
+});
+
+
+// --------------------------------------------
+// POST /finances/budget
+// --------------------------------------------
+app.post("/finances/budget", async (req, res) => {
+    const prof = await getActiveProfile(req);
+    const { total_limit } = req.body;
+
+    const now = new Date();
+    const month = now.getMonth() + 1;
+    const year = now.getFullYear();
+
+    const { data, error } = await supabaseAdmin
+        .from("budgets")
+        .upsert({
+            family_id: prof.family_id,
+            month,
+            year,
+            total_limit: Number(total_limit)
+        })
+        .select()
+        .single();
+
+    if (error) {
+        console.error("budget update error:", error);
+        return res.status(500).json({ error: "Insert failed" });
+    }
+
+    res.json({ success: true, budget: data });
+});
+
+
+
+// --------------------------------------------
+// CREATE NEW SAVINGS GOAL
+// --------------------------------------------
+async function getActive(req) {
+    const prof = await getActiveProfile(req);
+    if (!prof) throw "No active profile";
+    return prof;
+}
+
+// ========================================================================
+// GET SAVINGS (personal / family)
+// ========================================================================
+// ========================================================================
+// GET SAVINGS GOALS (personal or family)
+// ========================================================================
+app.get("/finances/savings", async (req, res) => {
+    const prof = await getActive(req);
+    const scope = req.query.scope || "personal";
+
+    if (!prof) return res.status(401).json({ error: "No active profile" });
+
+    // PERSONAL SAVINGS GOALS
+    if (scope === "personal") {
+        const { data, error } = await supabaseAdmin
+            .from("savings_goals")
+            .select("*")
+            .eq("family_id", prof.family_id)
+            .eq("profile_id", prof.id)
+            .eq("is_completed", false);
+
+        if (error) console.error(error);
+
+        return res.json({ goals: data || [] });
+    }
+
+    // FAMILY SAVINGS GOALS
+    if (scope === "family") {
+        const { data, error } = await supabaseAdmin
+            .from("savings_goals")
+            .select("*")
+            .eq("family_id", prof.family_id)
+            .is("profile_id", null)
+            .eq("is_completed", false);
+
+        if (error) console.error(error);
+
+        return res.json({ goals: data || [] });
+    }
+
+    return res.json({ goals: [] });
+});
+
+// ========================================================================
+// GET COMPLETED SAVINGS GOALS (personal / family)
+// ========================================================================
+app.get("/finances/savings/completed", async (req, res) => {
+    const prof = await getActive(req);
+    const scope = req.query.scope || "personal";
+
+    if (!prof) return res.status(401).json({ error: "No active profile" });
+
+    if (scope === "personal") {
+        const { data, error } = await supabaseAdmin
+            .from("savings_goals")
+            .select("*")
+            .eq("family_id", prof.family_id)
+            .eq("profile_id", prof.id)
+            .eq("is_completed", true)
+            .order("created_at", { ascending: false });
+
+        if (error) console.error("completed personal goals error:", error);
+        return res.json({ goals: data || [] });
+    }
+
+    if (scope === "family") {
+        const { data, error } = await supabaseAdmin
+            .from("savings_goals")
+            .select("*")
+            .eq("family_id", prof.family_id)
+            .is("profile_id", null)
+            .eq("is_completed", true)
+            .order("created_at", { ascending: false });
+
+        if (error) console.error("completed family goals error:", error);
+        return res.json({ goals: data || [] });
+    }
+
+    return res.json({ goals: [] });
+});
+
+
+// ========================================================================
+// CREATE NEW SAVINGS GOAL (personal or family)
+// ========================================================================
+app.post("/finances/savings/new", async (req, res) => {
+    const prof = await getActive(req);
+    const { name, target_amount, scope } = req.body;
+
+    if (!prof) return res.status(401).json({ error: "No active profile" });
+
+    if (!name || !target_amount)
+        return res.status(400).json({ error: "Missing fields" });
+
+    const isFamily = scope === "family";
+
+    const { data, error } = await supabaseAdmin
+        .from("savings_goals")
+        .insert([
+            {
+                family_id: prof.family_id,
+                profile_id: isFamily ? null : prof.id,
+                name,
+                target_amount,
+                current_amount: 0,
+                is_completed: false
+            }
+        ])
+        .select()
+        .single();
+
+    if (error) {
+        console.error("CREATE GOAL ERROR:", error);
+        return res.status(500).json({ error: "Insert failed" });
+    }
+
+    res.json({ success: true, goal: data });
+});
+
+
+// ========================================================================
+// ADD MONEY TO GOAL — WITH MAX LIMIT CHECK + AUTO COMPLETE
+// ========================================================================
+app.post("/finances/savings/add", async (req, res) => {
+    try {
+        const prof = await getActive(req);
+        const { goal_id, amount } = req.body;
+
+        if (!prof) return res.status(401).json({ error: "No active profile" });
+
+        if (!goal_id || amount === undefined)
+            return res.status(400).json({ error: "Missing goal_id or amount" });
+
+        const numericAmount = Number(amount);
+        if (Number.isNaN(numericAmount) || numericAmount <= 0)
+            return res.status(400).json({ error: "Bad amount" });
+
+        // 1. Pobierz goal
+        const { data: goal, error: goalErr } = await supabaseAdmin
+            .from("savings_goals")
+            .select("*")
+            .eq("id", goal_id)
+            .maybeSingle();
+
+        if (goalErr || !goal)
+            return res.status(404).json({ error: "Goal not found" });
+
+        if (goal.is_completed)
+            return res.status(400).json({ error: "Goal already completed" });
+
+        const maxAddable = goal.target_amount - goal.current_amount;
+        const safeAmount = Math.min(numericAmount, maxAddable);
+
+        // 2. Insert do goal_transactions
+        const { data: inserted, error: insertErr } = await supabaseAdmin
+            .from("goal_transactions")
+            .insert({
+                goal_id,
+                amount: safeAmount,
+                family_id: prof.family_id,
+                profile_id: prof.id,
+                user_id: prof.user_id || null,
+                source: "manual",
+            })
+            .select()
+            .single();
+
+        if (insertErr) {
+            console.error("goal_transactions insert error:", insertErr);
+            return res.status(500).json({ error: "Transaction insert failed" });
+        }
+
+        // 3. Update current_amount
+        const { error: rpcErr } = await supabaseAdmin.rpc(
+            "increment_savings_goal",
+            {
+                goal_id_in: goal_id,
+                amount_in: safeAmount,
+            }
+        );
+
+        if (rpcErr) {
+            console.error("increment_savings_goal RPC error:", rpcErr);
+            return res.status(500).json({ error: "Goal update failed" });
+        }
+
+        // 4. Auto finish goal if reached target
+        if (goal.current_amount + safeAmount >= goal.target_amount) {
+            await supabaseAdmin
+                .from("savings_goals")
+                .update({ is_completed: true })
+                .eq("id", goal_id);
+        }
+
+        res.json({
+            success: true,
+            added: safeAmount,
+            completed: goal.current_amount + safeAmount >= goal.target_amount,
+            transaction: inserted
+        });
+
+    } catch (e) {
+        console.error("POST /finances/savings/add error:", e);
+        res.status(500).json({ error: "Server error" });
+    }
+});
+
+// ========================================================================
+// GET CATEGORY LIST
+// ========================================================================
+app.get("/finances/categories", async (req, res) => {
+    const prof = await getActive(req);
+
+    // Ensure defaults exist
+    await supabaseAdmin.rpc("create_default_categories", {
+        family_id: prof.family_id
+    });
+
+    const { data, error } = await supabaseAdmin
+        .from("categories")
+        .select("*")
+        .eq("family_id", prof.family_id)
+        .order("id", { ascending: true });
+
+    res.json({ categories: data });
+});
+
+
+
+// ========================================================================
+// ADD CATEGORY
+// ========================================================================
+app.post("/finances/categories", async (req, res) => {
+    const prof = await getActive(req);
+    const { name, type } = req.body;
+
+    if (!prof) return res.status(401).json({ error: "No active profile" });
+    if (!name) return res.status(400).json({ error: "Name required" });
+
+    const { data, error } = await supabaseAdmin
+        .from("categories")
+        .insert({
+            family_id: prof.family_id,
+            name,
+            type: type || "custom"
+        })
+        .select()
+        .single();
+
+    if (error) {
+        console.error("ADD category error:", error);
+        return res.status(500).json({ error: "Insert failed" });
+    }
+
+    res.json({ success: true, category: data });
+});
+
+
+// ========================================================================
+// GET CATEGORY SUMMARY
+// ========================================================================
+app.get("/finances/categories/summary", async (req, res) => {
+    const prof = await getActiveProfile(req);
+
+    // pobierz kategorie rodziny
+    const { data: categories } = await supabaseAdmin
+        .from("categories")
+        .select("id, name")
+        .eq("family_id", prof.family_id);
+
+    // wydatki
+    const { data: spent } = await supabaseAdmin
+        .from("expenses")
+        .select("category_id, amount")
+        .eq("family_id", prof.family_id);
+
+    const spentMap = {};
+    spent?.forEach(e => {
+        spentMap[e.category_id] =
+            (spentMap[e.category_id] || 0) + Number(e.amount);
+    });
+
+    // LIMITY z tabeli budget_categories (bez family_id!)
+    const { data: limits } = await supabaseAdmin
+        .from("budget_categories")
+        .select("category_id, limit_amount, budget_id");
+
+    const limitMap = {};
+    limits?.forEach(b => {
+        limitMap[b.category_id] = Number(b.limit_amount);
+    });
+
+    const summary = categories.map(cat => ({
+        category_id: cat.id,
+        name: cat.name,
+        total_spent: spentMap[cat.id] || 0,
+        limit_amount: limitMap[cat.id] || 0
+    }));
+
+    res.json({ summary });
+});
+
+
+
+
+// -------------------------------------------------------
+// GET /finances/reports
+// -------------------------------------------------------
+app.get("/finances/reports", async (req, res) => {
+    const prof = await getActiveProfile(req);
+    if (!prof) return res.status(401).json({ error: "No active profile" });
+
+    const familyId = prof.family_id;
+
+    // ------------------------------
+    // 1. SUMA wg kategorii
+    // ------------------------------
+    const { data: categoryTotals } = await supabaseAdmin
+        .from("expenses")
+        .select(`
+            amount,
+            category:category_id ( id, name )
+        `)
+        .eq("family_id", familyId);
+
+    const categoryAgg = {};
+    (categoryTotals || []).forEach(e => {
+        const name = e.category?.name || "Other";
+        categoryAgg[name] = (categoryAgg[name] || 0) + Number(e.amount);
+    });
+
+    const categoryChart = Object.entries(categoryAgg).map(([name, value]) => ({
+        name,
+        value
+    }));
+
+    // ------------------------------
+    // 2. SUMA wg profilu
+    // ------------------------------
+    const { data: userTotals } = await supabaseAdmin
+        .from("expenses")
+        .select(`
+            amount,
+            profile:profile_id ( id, name )
+        `)
+        .eq("family_id", familyId);
+
+    const userAgg = {};
+    (userTotals || []).forEach(e => {
+        const u = e.profile?.name || "Unknown";
+        userAgg[u] = (userAgg[u] || 0) + Number(e.amount);
+    });
+
+    const userChart = Object.entries(userAgg).map(([name, value]) => ({
+        name,
+        value
+    }));
+
+    // ------------------------------
+    // 3. Ostatnie 30 dni – wydatki dzienne
+    // ------------------------------
+    const since = new Date();
+    since.setDate(since.getDate() - 30);
+
+    const { data: daily } = await supabaseAdmin
+        .from("expenses")
+        .select(`amount, date`)
+        .eq("family_id", familyId)
+        .gte("date", since.toISOString().split("T")[0])
+        .order("date", { ascending: true });
+
+    const dayAgg = {};
+    (daily || []).forEach(e => {
+        const d = e.date;
+        dayAgg[d] = (dayAgg[d] || 0) + Number(e.amount);
+    });
+
+    const dailyChart = Object.entries(dayAgg).map(([date, value]) => ({
+        date,
+        value
+    }));
+
+    // ------------------------------
+    // 4. Top 5 największych wydatków
+    // ------------------------------
+    const { data: top5 } = await supabaseAdmin
+        .from("expenses")
+        .select(`
+            id, title, amount, date,
+            profile:profile_id(name),
+            category:category_id(name)
+        `)
+        .eq("family_id", familyId)
+        .order("amount", { ascending: false })
+        .limit(5);
+
+    res.json({
+        categoryChart,
+        userChart,
+        dailyChart,
+        top5: top5 || []
+    });
+});
+
+app.get("/finances/budget/month", async (req, res) => {
+    const prof = await getActiveProfile(req);
+    const now = new Date();
+    const month = now.getMonth() + 1;
+    const year = now.getFullYear();
+
+    // Pobierz budżet rodziny
+    const { data: budget } = await supabaseAdmin
+        .from("budgets")
+        .select("*")
+        .eq("family_id", prof.family_id)
+        .eq("month", month)
+        .eq("year", year)
+        .maybeSingle();
+
+    // Jeśli brak – total_limit = 0
+    const limit = budget?.total_limit || 0;
+
+    // Suma wydatków z tego miesiąca
+    const { data: expenses } = await supabaseAdmin
+        .from("expenses")
+        .select("amount, date")
+        .eq("family_id", prof.family_id);
+
+    const totalSpent = expenses
+        ?.filter(e => new Date(e.date).getMonth() + 1 === month)
+        .reduce((a, c) => a + Number(c.amount), 0) || 0;
+
+    res.json({ limit, totalSpent });
+});
+
+app.post("/finances/budget/month", async (req, res) => {
+    const prof = await getActiveProfile(req);
+    const { total_limit } = req.body;
+
+    const now = new Date();
+    const month = now.getMonth() + 1;
+    const year = now.getFullYear();
+
+    const { data, error } = await supabaseAdmin
+        .from("budgets")
+        .upsert(
+            {
+                family_id: prof.family_id,
+                month,
+                year,
+                total_limit
+            },
+            {
+                onConflict: "family_id,month,year"
+            }
+        )
+        .select()
+        .single();
+
+    if (error) {
+        console.error("MONTHLY BUDGET UPSERT ERROR:", error);
+        return res.status(500).json({ error });
+    }
+
+    res.json({ success: true, budget: data });
+});
+
+
+// --------------------------------------------
+// POST /finances/budget/category
+// --------------------------------------------
+app.post("/finances/budget/category", async (req, res) => {
+    const prof = await getActiveProfile(req);
+    const { category_id, limit_amount } = req.body;
+
+    const now = new Date();
+    const month = now.getMonth() + 1;
+    const year = now.getFullYear();
+
+    // Pobierz budżet miesiąca
+    const { data: budget } = await supabaseAdmin
+        .from("budgets")
+        .select("*")
+        .eq("family_id", prof.family_id)
+        .eq("month", month)
+        .eq("year", year)
+        .single();
+
+    if (!budget) {
+        return res.status(400).json({ error: "Monthly budget not found" });
+    }
+
+    const { data, error } = await supabaseAdmin
+        .from("budget_categories")
+        .upsert(
+            {
+                budget_id: budget.id,
+                category_id,
+                limit_amount
+            },
+            {
+                onConflict: "budget_id,category_id"
+            }
+        )
+        .select()
+        .single();
+
+    if (error) {
+        console.error("CATEGORY LIMIT UPSERT ERROR:", error);
+        return res.status(500).json({ error: error.message });
+    }
+
+    res.json({ success: true, categoryLimit: data });
+});
+
+
+
+
+
 
 // ========================================================================
 // START SERVER
